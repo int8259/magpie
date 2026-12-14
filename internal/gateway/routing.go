@@ -1978,6 +1978,10 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 	now := time.Now()
 	d := fallbackCooldown
 	why := failureOf(c, status, body)
+	if status == http.StatusTooManyRequests && sessionCapThere(header, body) {
+		// The key still serves conversations it already has.
+		return Rest{Why: why, Status: status, By: "off", Until: now}
+	}
 	if imageSizeLimitRefused(status, body) {
 		// The provider is fine for smaller images; only this request's image
 		// exceeds its limit, so a group may try a sibling without cooling it.
@@ -3226,6 +3230,9 @@ func (c candidate) windowsModel() string {
 // agent given the error reads it too. When it said so in the error itself
 // (ChatGPT's resets_at), that goes on as Retry-After.
 func keepRetry(dst, src http.Header, body []byte) {
+	if sessionCapThere(src, body) {
+		dst.Set("X-Should-Retry", "false")
+	}
 	for k, vs := range src {
 		l := strings.ToLower(k)
 		// retry-after-ms too, which OpenCode's gateway can send and
@@ -3289,7 +3296,14 @@ func keepRetryOut(dst, src http.Header, body []byte) {
 // magpie refused with its gateway key's own limit (remoteKeyLimitHeader).
 const keyLimitThereHeader = "X-Magpie-Key-Limit-There"
 
-// routedThere says a failure was another magpie's (a Remote magpie's)
+// A remote key can refuse a new conversation before naming a provider.
+// Match the key's own message alongside the SDK hint, not an ordinary
+// rate limit or a provider's session limit (#10166).
+func sessionCapThere(h http.Header, body []byte) bool {
+	return h.Get("X-Should-Retry") == "false" && bytes.Contains(body, []byte("its limit of conversations at once (Sessions at once)"))
+}
+
+// noRetryThere says a failure was another magpie's (a Remote magpie's)
 // answer after its own routing had its turn: its same-one retries, its
 // patience and its group's other members, which it was asked in full
 // (answeredThereHeader). Asked again from here, every one of them ran
@@ -3297,9 +3311,10 @@ const keyLimitThereHeader = "X-Magpie-Key-Limit-There"
 // remote alone would have made 7 over 33s (YeYaka88 on X). It isn't asked
 // again by this magpie's same-one retries or patience; this magpie's own
 // other members still are, and a remote that couldn't be reached, or
-// refused before routing (its key, its limit), is asked again as before.
-func routedThere(header http.Header) bool {
-	return header.Get(answeredThereHeader) != ""
+// refused before routing, is asked again unless its session cap said
+// not to retry.
+func noRetryThere(status int, header http.Header, body []byte) bool {
+	return header.Get(answeredThereHeader) != "" || status == http.StatusTooManyRequests && sessionCapThere(header, body)
 }
 
 // answeredThereHeader carries, from keepRetry to restAfter, the provider

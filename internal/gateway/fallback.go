@@ -3073,7 +3073,7 @@ func bodyArrivalTimeout(status int, body []byte) bool {
 // An upstream that answered a stream request with a whole reply
 // (didNotStream) isn't one: it fails the same every time it is asked.
 func passing(status int, header http.Header, body []byte, again int) (time.Duration, bool) {
-	if routedThere(header) {
+	if noRetryThere(status, header, body) {
 		return 0, false
 	}
 	wait := retryPause << again

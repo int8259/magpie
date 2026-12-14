@@ -5763,10 +5763,12 @@ text already masked.
   provider (`X-Magpie-Provider`, kept as `answeredThereHeader` by
   `keepRetry`; a magpie is told it where a shared caller isn't,
   `routingUntold`). `passing` doesn't retry it on the same remote, and
-  patience doesn't put it in its next round (`routedThere`): the remote's
+  patience doesn't put it in its next round (`noRetryThere`): the remote's
   own retries and patience had their turn. This magpie's other members
   are still asked, and a remote that can't be reached, or refuses before
-  routing (its key, the key's limit), is asked again as before.
+  routing, is asked again unless its key is at *Sessions at once*.
+  That 429 keeps `X-Should-Retry: false` and leaves the remote available
+  to active conversations (`TestRemoteMagpieSessionCapNotRetried`, #10166).
 - Both gateways still record the call in their own ledgers (each computer's
   Usage), and the remote's Routing page shows its own trace.
 - `TestRemoteMagpieMasksOnce`, `TestRemoteMagpieMasksWhatItIsNotToldWasMasked`

@@ -192,3 +192,33 @@ func TestMaskedBeforeAcrossBuilds(t *testing.T) {
 		}
 	}
 }
+
+// A remote gateway key at its session cap still serves its active
+// conversations. Another attempt at the new one cannot help (#10166).
+func TestRemoteMagpieSessionCapNotRetried(t *testing.T) {
+	fresh(t)
+	var asked atomic.Int32
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		if asked.Add(1) == 1 {
+			w.Header().Set("X-Should-Retry", "false")
+			writeError(w, provider.Chat, http.StatusTooManyRequests, "the gateway key Team has 10 conversations active, its limit of conversations at once (Sessions at once)")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"id":"chatcmpl-ok","object":"chat.completion","model":"m1","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+	}))
+	t.Cleanup(remote.Close)
+	if err := provider.Save(provider.Provider{ID: "office", Name: "Office", Preset: provider.RemoteMagpiePreset, Key: "k", Chat: remote.URL + "/v1", Models: []string{"fake/m1"}}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	const body = `{"model":"office/fake/m1","messages":[{"role":"user","content":"hi"}]}`
+	code, msg := postAs(t, s, "new", body)
+	if code != 429 || asked.Load() != 1 || !strings.Contains(msg, "Sessions at once") {
+		t.Fatalf("new session: %d after %d attempts: %s", code, asked.Load(), msg)
+	}
+	if code, msg := postAs(t, s, "active", body); code != 200 || asked.Load() != 2 {
+		t.Fatalf("active session: %d after %d attempts: %s", code, asked.Load(), msg)
+	}
+}

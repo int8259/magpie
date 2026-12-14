@@ -50,7 +50,7 @@ func passingFor(c candidate, status int, header http.Header, body []byte, again 
 	if c.p.RetryInPlaceOff {
 		return 0, false
 	}
-	if !qwenPlanBusy(c.p, status, body) || routedThere(header) {
+	if !qwenPlanBusy(c.p, status, body) || noRetryThere(status, header, body) {
 		return passing(status, header, body, again)
 	}
 	wait := jittered(retryPause << again)
