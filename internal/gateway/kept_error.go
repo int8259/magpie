@@ -48,7 +48,7 @@ func writeVendorErrorFrom(w http.ResponseWriter, proto, upstream provider.Protoc
 	told := upstreamTold(p.Name, res.StatusCode, res.Header, body, msg, p.IsPlugin())
 	if h := holdOf(w); h != nil {
 		h.retellAs(msg, told)
-		if (res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusServiceUnavailable) && !p.IsRemoteMagpie() {
+		if !p.IsRemoteMagpie() {
 			h.noRetry = strings.EqualFold(strings.TrimSpace(res.Header.Get("X-Should-Retry")), "false")
 		}
 		if bodyArrivalTimeout(res.StatusCode, body) {

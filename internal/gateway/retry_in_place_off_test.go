@@ -99,7 +99,7 @@ func TestRetryInPlaceOffInAGroup(t *testing.T) {
 }
 
 // A vendor can decline another try for this request. A later request
-// to the same provider still gets its usual retries.
+// to the same provider still follows its usual retry and cooldown rules.
 func TestUpstreamNoRetry(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -107,8 +107,15 @@ func TestUpstreamNoRetry(t *testing.T) {
 		hint   string
 		want   int
 	}{
+		{"request timeout", 408, "false", 408},
 		{"limited", 429, "false", 429},
+		{"internal error", 500, "false", 500},
+		{"bad gateway", 502, " FaLsE ", 502},
 		{"busy", 503, "False", 503},
+		{"gateway timeout", 504, "false", 504},
+		{"cloudflare timeout", 524, "false", 524},
+		{"overloaded", 529, "false", 529},
+		{"true on bad request", 400, "true", 400},
 		{"true", 429, "true", 200},
 		{"unknown", 429, "no", 200},
 	} {
@@ -134,7 +141,12 @@ func TestUpstreamNoRetry(t *testing.T) {
 			if code, body := postAs(t, s, "", req); code != tc.want || (tc.want != 200 && calls.Load() != 1) {
 				t.Fatalf("got %d after %d calls, want %d: %s", code, calls.Load(), tc.want, body)
 			}
-			if tc.want != 200 {
+			if tc.status == 529 {
+				// The overload still rests the provider across requests.
+				if code, body := postAs(t, s, "", req); code != 529 || calls.Load() != 1 {
+					t.Fatalf("during overload rest: %d after %d total calls: %s", code, calls.Load(), body)
+				}
+			} else if tc.want != 200 {
 				if code, body := postAs(t, s, "", req); code != 200 || calls.Load() != 3 {
 					t.Fatalf("next request: %d after %d total calls: %s", code, calls.Load(), body)
 				}
