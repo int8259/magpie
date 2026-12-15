@@ -6371,11 +6371,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		}
 		try.Reviewed = reviewedAs
 		watched.attempt(call, try, c.p.ID, sent, hw, capture)
-		if hw.noRetry {
-			// c is this try's copy. Skip its retries in place and its
-			// patience rounds, leaving the other candidates in play.
-			c.p.RetryInPlaceOff = true
-		}
+		c.retryDeclined = hw.noRetry
 		// its vendor said it is overloaded (vendorOverloaded): it rests,
 		// longer each time (restOverload), and is asked no more than
 		// overloadAsks times in this request (overSpent), never again at
@@ -7015,7 +7011,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			unreachedAsked[route]++
 			// (none on a provider set never to be asked again in place,
 			// provider.RetryInPlaceOff)
-			if unreachedAsked[route] <= lastRetries && !c.p.RetryInPlaceOff && hw.mayAskAgain() {
+			if unreachedAsked[route] <= lastRetries && !c.retryInPlaceOff() && hw.mayAskAgain() {
 				if other == nil {
 					other = &Try{Status: call.Status, Error: call.Error, errType: call.Usage.ErrType}
 				}
@@ -7089,7 +7085,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// after it, whose usage limit the agent would be told
 			cands, last = cands[:i+1], true
 		}
-		if wait, ok := passing(hw.code(), hw.header, hw.errBody(), again); ok && !c.p.RetryInPlaceOff && !protected && !last && !overTry && hw.failed() && spentAfter(cands[i+1:]) {
+		if wait, ok := passing(hw.code(), hw.header, hw.errBody(), again); ok && !c.retryInPlaceOff() && !protected && !last && !overTry && hw.failed() && spentAfter(cands[i+1:]) {
 			// the others left are out of their allowance (Discord, waroy: a
 			// Codex account run out, Grok busy a moment): this one is the
 			// last that may answer, and is tried again as the last is

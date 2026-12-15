@@ -137,10 +137,10 @@ func busyStatus(status int) bool {
 }
 
 // noteBusy adds c to the members to ask again, once, with when its vendor
-// said it may be asked, or its rest for an overload ends. One whose
-// provider is never asked again in place (RetryInPlaceOff) isn't.
+// said it may be asked, or its rest for an overload ends. Leave out a
+// member whose settings or reply rule out another try.
 func noteBusy(list []busyTry, c candidate, header http.Header) []busyTry {
-	if c.p.RetryInPlaceOff {
+	if c.retryInPlaceOff() {
 		// never asked again: its failure is the agent's (#1421)
 		return list
 	}

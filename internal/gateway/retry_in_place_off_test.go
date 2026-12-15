@@ -27,6 +27,10 @@ func TestRetryInPlaceOffTellsTheAgentAtOnce(t *testing.T) {
 		for _, off := range []bool{false, true} {
 			fresh(t)
 			a := &scripted{replies: []reply{x.first, x.first, {200, "", chatOK}}}
+			if off {
+				// An upstream "true" cannot override the user's setting.
+				a.limited = http.Header{"X-Should-Retry": {"true"}}
+			}
 			up := httptest.NewServer(a)
 			t.Cleanup(up.Close)
 			if err := provider.Save(provider.Provider{ID: "a", Name: "A", Key: "k", Models: []string{"m"}, Chat: up.URL + "/v1", RetryInPlaceOff: off}); err != nil {
@@ -142,9 +146,10 @@ func TestUpstreamNoRetry(t *testing.T) {
 				t.Fatalf("got %d after %d calls, want %d: %s", code, calls.Load(), tc.want, body)
 			}
 			if tc.status == 529 {
-				// The overload still rests the provider across requests.
-				if code, body := postAs(t, s, "", req); code != 529 || calls.Load() != 1 {
-					t.Fatalf("during overload rest: %d after %d total calls: %s", code, calls.Load(), body)
+				// Check the recorded rest; it may expire before a second request.
+				tries := s.trace.routes[len(s.trace.routes)-1].Tries
+				if len(tries) != 1 || tries[0].Rest == nil || tries[0].Rest.By != "overloaded" {
+					t.Fatalf("want one try with an overload rest: %+v", tries)
 				}
 			} else if tc.want != 200 {
 				if code, body := postAs(t, s, "", req); code != 200 || calls.Load() != 3 {
