@@ -6371,6 +6371,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		}
 		try.Reviewed = reviewedAs
 		watched.attempt(call, try, c.p.ID, sent, hw, capture)
+		if hw.noRetry {
+			// c is this try's copy. Skip its retries in place and its
+			// patience rounds, leaving the other candidates in play.
+			c.p.RetryInPlaceOff = true
+		}
 		// its vendor said it is overloaded (vendorOverloaded): it rests,
 		// longer each time (restOverload), and is asked no more than
 		// overloadAsks times in this request (overSpent), never again at
