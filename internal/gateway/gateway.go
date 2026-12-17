@@ -6374,6 +6374,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		}
 		try.Reviewed = reviewedAs
 		watched.attempt(call, try, c.p.ID, sent, hw, capture)
+		c.retryDeclined = hw.noRetry
 		// its vendor said it is overloaded (vendorOverloaded): it rests,
 		// longer each time (restOverload), and is asked no more than
 		// overloadAsks times in this request (overSpent), never again at
@@ -7011,11 +7012,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// the agent is told
 			route := wayOf(c)
 			unreachedAsked[route]++
-			// (none on a provider set never to be asked again in place,
+			// (none on a provider set never to be asked again or declining another try,
 			// provider.RetryInPlaceOff)
 			// (and as often as the user's count says, at a status they
 			// leave to be asked again, #10287)
-			if rr := hw.retryRules(); unreachedAsked[route] <= rr.most(lastRetries) && !rr.leftOut(hw.code()) && !c.p.RetryInPlaceOff && hw.mayAskAgain() {
+			if rr := hw.retryRules(); unreachedAsked[route] <= rr.most(lastRetries) && !rr.leftOut(hw.code()) && !c.retryInPlaceOff() && hw.mayAskAgain() {
 				if other == nil {
 					other = &Try{Status: call.Status, Error: call.Error, errType: call.Usage.ErrType}
 				}
