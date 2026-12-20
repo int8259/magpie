@@ -174,3 +174,47 @@ func TestUpstreamNoRetryInAGroup(t *testing.T) {
 		t.Fatalf("got %d (A %d, B %d), want 200 after A B B: %s", code, a.n, b.n, body)
 	}
 }
+
+// A configured retry budget cannot override a refusal to retry. A pass
+// code also rules out handing the request to the next member (#10287).
+func TestUpstreamNoRetryWithRules(t *testing.T) {
+	for _, tc := range []struct {
+		name, hint, pass string
+		group            bool
+		want, a, b       int
+	}{
+		{"listed", "false", "", false, 503, 1, 0},
+		{"ordinary", "", "", false, 503, 3, 0},
+		{"fallback", "false", "", true, 200, 1, 1},
+		{"pass", "false", "503", true, 503, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fresh(t)
+			fastPauses(t)
+			retryRulesSet(t, 2, "500-504", tc.pass)
+			var calls atomic.Int32
+			serveOn(t, "a", "k", []string{"m"}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if tc.hint != "" {
+					w.Header().Set("X-Should-Retry", tc.hint)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(503)
+				io.WriteString(w, busy502)
+			}))
+			req := hiChat
+			b := &scripted{replies: []reply{{200, "", chatOK}}}
+			if tc.group {
+				scriptedOn(t, "b", provider.Chat, b)
+				if err := provider.SaveGroup(provider.Group{Name: "G", Members: []string{"a/m", "b/m"}, Routing: provider.Ordered}); err != nil {
+					t.Fatal(err)
+				}
+				req = `{"model":"group/g","messages":[{"role":"user","content":"hi"}]}`
+			}
+			code, body := postAs(t, New(), "", req)
+			if a := int(calls.Load()); code != tc.want || a != tc.a || b.n != tc.b {
+				t.Fatalf("got %d (A %d, B %d), want %d (A %d, B %d): %s", code, a, b.n, tc.want, tc.a, tc.b, body)
+			}
+		})
+	}
+}

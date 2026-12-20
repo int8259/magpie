@@ -357,6 +357,14 @@ type Provider struct {
 	// (noteBusy): the agent is told, or the group's other members are
 	// asked (#1421). Off, the default, it is asked again as before.
 	RetryInPlaceOff bool `json:"retryInPlaceOff,omitempty"`
+	// RetryCount, RetryCodes and PassCodes are its own of Settings' (how
+	// many more times a failed request is asked again in place, the
+	// statuses asked again and those that go straight to the agent,
+	// #10287), each over the one in Settings when set. RetryInPlaceOff
+	// asks it again in place no matter the count.
+	RetryCount *int   `json:"retryCount,omitempty"`
+	RetryCodes string `json:"retryCodes,omitempty"`
+	PassCodes  string `json:"passCodes,omitempty"`
 
 	// PriceRate is what the provider charges against the official price
 	// (ITea312, #819): a relay that bills 0.8× or 1.5× of it. It scales the
@@ -597,6 +605,15 @@ type Provider struct {
 	// SkipsRedaction.
 	Unredacted bool `json:"unredacted,omitempty"`
 
+	// ReplayReasoning has a Chat upstream given the reasoning_content a
+	// conversation already carries, even when its host and model aren't
+	// known to want it. A Responses history translated to Chat otherwise
+	// loses the thinking on a tool loop of a local or relayed model. Only
+	// reasoning the history has is sent: a tool turn without any is not
+	// filled with a space (chatWantsReasoning stays the upstream's own
+	// rule). Set with `magpie provider set <id> replay-reasoning=on|off`.
+	ReplayReasoning bool `json:"replayReasoning,omitempty"`
+
 	// InsecureTLS has magpie take the certificate of the provider's own
 	// HTTPS host as it is, unchecked (#2383, fangzhengjin: a vLLM on the
 	// LAN, Ollama behind a self-signed cert). Only a provider the user
@@ -799,6 +816,10 @@ type Provider struct {
 	// keyPeak is the peak hours read with the key's rate (#7286), set by
 	// atKeyRate alone when it prices at that rate
 	keyPeak *keyRatePeak
+	// modelAPIs holds unsaved per-model API overrides for one in-memory
+	// operation (such as testing a model in the editor before Save); set by
+	// WithModelAPIs alone. An empty protocol clears a saved override to Auto.
+	modelAPIs map[string]Protocol
 
 	// BalanceURL, when set, is where the vendor tells what is left on a
 	// key, asked with the key the way a chat request carries it; BalancePath
@@ -1386,6 +1407,10 @@ func (p Provider) clone() Provider {
 		v := *p.MaxAccounts
 		p.MaxAccounts = &v
 	}
+	if p.RetryCount != nil {
+		v := *p.RetryCount
+		p.RetryCount = &v
+	}
 	if p.ZhipuTeam != nil {
 		v := *p.ZhipuTeam
 		p.ZhipuTeam = &v
@@ -1528,6 +1553,8 @@ func accountSettings(a, pk Provider) Provider {
 	// Send requests unmasked, the user's for a subscription and a
 	// plugin's provider too (isee1_1 on Discord)
 	a.Unredacted = pk.Unredacted
+	// Replay a conversation's reasoning_content to a Chat upstream
+	a.ReplayReasoning = pk.ReplayReasoning
 	a.Proxy, a.AccountProxies, a.AccountModels, a.AccountModelsAll, a.AccountModelsSeen = pk.Proxy, pk.AccountProxies, pk.AccountModels, pk.AccountModelsAll, pk.AccountModelsSeen
 	a.AccountAdded = pk.AccountAdded
 	a.AccountCaps, a.AccountWindowCaps, a.AccountWindowAmounts = pk.AccountCaps, pk.AccountWindowCaps, pk.AccountWindowAmounts
@@ -1555,6 +1582,8 @@ func accountSettings(a, pk Provider) Provider {
 	// and the most they rest for a limit, and whether one is asked again
 	// in place (#1421)
 	a.LimitRestCap, a.RetryInPlaceOff = pk.LimitRestCap, pk.RetryInPlaceOff
+	// and how often and on what it is asked again (#10287)
+	a.RetryCount, a.RetryCodes, a.PassCodes = pk.RetryCount, pk.RetryCodes, pk.PassCodes
 	// what it bills against the official price (#819): an account's editor
 	// sets it as a key provider's does (PaulT on Discord, Codex)
 	a.PriceRate = pk.PriceRate
@@ -2225,6 +2254,7 @@ func AddCopy(p Provider, from string) (string, error) {
 	p.Searches = p.Searches || src.Searches
 	p.NativeFetch = p.NativeFetch || src.NativeFetch
 	p.Unredacted = p.Unredacted || src.Unredacted
+	p.ReplayReasoning = p.ReplayReasoning || src.ReplayReasoning
 	p.NoStandIn = p.NoStandIn || src.NoStandIn
 	p.CountFree = p.CountFree || src.CountFree
 	if p.Billing == "" {
@@ -2777,6 +2807,11 @@ func normalize(p Provider) Provider {
 	// and a Mistral provider saved before the preset had its Responses
 	// API, where its chat completions are (mistral_responses.go)
 	p.mistralResponsesFilled()
+	// and a Bailian Token Plan provider saved before the preset had its
+	// Responses API (#9203), where its chat completions are
+	if p.Preset == "bailian-token-plan" && p.Account == nil && p.Responses == "" && strings.EqualFold(openAIBase(p.Chat), bailianTokenPlanBase) {
+		p.Responses = bailianTokenPlanBase
+	}
 	// Azure OpenAI's resource, however its endpoint was pasted, is asked
 	// on its v1 API, chat completions and Responses both (azure.go)
 	p.azureEndpoints()
@@ -3005,8 +3040,14 @@ var speaksLooked atomic.Int64
 
 // Speaks lists the protocols the vendor serves natively, preferred first.
 func (p Provider) Speaks() []Protocol {
+	return p.speaksTo(nil)
+}
+
+// speaksTo is Speaks appended to dst, for a caller that keeps none of it
+// past the call and passes a buffer of its own.
+func (p Provider) speaksTo(dst []Protocol) []Protocol {
 	speaksLooked.Add(1)
-	return slices.Collect(p.speaking)
+	return slices.AppendSeq(dst, p.speaking)
 }
 
 // speaking is Speaks one protocol at a time, for a look that wants only
@@ -3070,7 +3111,8 @@ func (p Provider) ResponsesFirst(model string) bool {
 // ResponsesTellsCache is a provider whose Responses API says how much of
 // the prompt its cache answered (input_tokens_details.cached_tokens) and
 // what the model reasoned, while its Chat API, served by the same cache,
-// says neither: ModelScope's API-Inference, by its preset or its host
+// says neither: ModelScope's API-Inference, by its preset or its host,
+// China's or the global site's
 // (#1578, sparrowbits: Claude Desktop, translated to Chat, read 0 of 34.9M
 // tokens from cache; Codex on Responses, 94%). A translated request goes
 // there on Responses, and an agent that asks each model on one API is
@@ -3082,7 +3124,14 @@ func (p Provider) ResponsesTellsCache() bool {
 	if p.Responses == "" || p.Chat == "" {
 		return false
 	}
-	return p.Preset == "modelscope" || HostOf(p.Responses) == "api-inference.modelscope.cn"
+	return p.Preset == "modelscope" || IsModelScopeHost(HostOf(p.Responses))
+}
+
+// IsModelScopeHost is ModelScope's API-Inference host, China's
+// (modelscope.cn) or the global site's (modelscope.ai), which serve the
+// same API.
+func IsModelScopeHost(h string) bool {
+	return h == "api-inference.modelscope.cn" || h == "api-inference.modelscope.ai"
 }
 
 // MessagesFirst: a Claude model where the provider has Anthropic's Messages
@@ -3262,11 +3311,14 @@ func openCodeAt(h string) bool {
 // Responses first. What only the runtime does (no list of models) is the
 // preset's; what only Mantle does is IsBedrockMantle's.
 func (p Provider) IsBedrock() bool {
-	if p.Preset == "bedrock" || p.IsBedrockMantle() {
+	if p.Preset == "bedrock" || p.Preset == "bedrock-mantle" {
 		return true
 	}
+	// the host once: IsBedrockMantle's and the runtime's are the same
+	// one, and Host walks every protocol's base (the providers' page asks
+	// this several times for each model)
 	h := p.Host()
-	return strings.HasPrefix(h, "bedrock-runtime.") && strings.HasSuffix(h, ".amazonaws.com")
+	return mantleHost(h) || strings.HasPrefix(h, "bedrock-runtime.") && strings.HasSuffix(h, ".amazonaws.com")
 }
 
 // IsBedrockMantle reports whether the provider is Amazon Bedrock's Mantle

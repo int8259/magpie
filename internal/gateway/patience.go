@@ -72,6 +72,7 @@ func busy(status int, body []byte) bool {
 	case busyStatus(status):
 		_, refused := policyRefusal(body)
 		return failure(status, body) == failOther && !protectionRefused(status, body) && !refused &&
+			!historyRefused(status, body) &&
 			!bodyHas(body, didNotStream) &&
 			!bodyHas(body, cutVoidWords) &&
 			!queued(body)
@@ -137,10 +138,11 @@ func busyStatus(status int) bool {
 }
 
 // noteBusy adds c to the members to ask again, once, with when its vendor
-// said it may be asked, or its rest for an overload ends. Leave out a
-// member whose settings or reply rule out another try.
-func noteBusy(list []busyTry, c candidate, header http.Header) []busyTry {
-	if c.retryInPlaceOff() {
+// said it may be asked, or its rest for an overload ends. One whose
+// provider or reply rules out another try isn't, nor
+// one whose status the user's retry rules leave out (#10287).
+func noteBusy(list []busyTry, c candidate, status int, header http.Header) []busyTry {
+	if c.retryInPlaceOff() || rulesOf(c.p).leftOut(status) {
 		// never asked again: its failure is the agent's (#1421)
 		return list
 	}
