@@ -1894,6 +1894,8 @@ func resetsIn(body []byte, now time.Time) time.Duration {
 // resets_at / resets_in_seconds, or a time written beside the word for
 // coming back (resetsWritten). Zero when it doesn't say.
 func resetsAt(body []byte, now time.Time) time.Duration {
+	// A relay can echo an old reset from the conversation (#10873).
+	body = unechoed(body)
 	if m := resetsWords.FindSubmatch(body); m != nil {
 		if n, _ := strconv.ParseInt(string(m[1]), 10, 64); time.Unix(n, 0).After(now) {
 			return time.Unix(n, 0).Sub(now)

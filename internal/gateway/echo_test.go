@@ -3,12 +3,14 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/settings"
 )
 
 // echoedRequest is a Claude Code session of about size bytes, as a relay
@@ -170,11 +172,45 @@ func TestErrBodyScansFailedRepliesOnce(t *testing.T) {
 	}
 }
 
+func TestKeepRetryIgnoresEchoedReset(t *testing.T) {
+	// Only the conversation mentions a reset (2100-01-01 UTC).
+	req := []byte(`{"messages":[{"role":"user","content":"usage limit reached|4102444800"}]}`)
+	for _, tc := range []struct {
+		name         string
+		body         []byte
+		header, want string
+		reset        bool
+	}{
+		{"message", bridgeEchoed("Signed GenAI history refused", req), "", "", false},
+		{"field", mustJSON(map[string]any{"error": "busy", "request_body": json.RawMessage(req)}), "", "", false},
+		{"header", bridgeEchoed("busy", req), "7", "7", false},
+		{"vendor", bridgeEchoed("try again in 30 seconds", req), "", "30", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, dst := http.Header{}, http.Header{}
+			if tc.header != "" {
+				src.Set("Retry-After", tc.header)
+			}
+			keepRetry(dst, src, tc.body)
+			if dst.Get("Retry-After") != tc.want || (dst.Get(resetsHeader) != "") != tc.reset {
+				t.Fatalf("retry headers: %v", dst)
+			}
+		})
+	}
+}
+
 // The bridge's echoed 500 through the gateway: one try, its Routing row
 // "other", no account rested, the agent shown the bridge's whole body,
 // and the next request served.
 func TestBridgeEchoedRefusalRestsNobody(t *testing.T) {
 	fresh(t)
+	// Keep the status observable even on slow race builds. An early
+	// keepalive commits a 200 before the refusal arrives (#10873).
+	st := settings.Load()
+	st.KeepHeldAfter = ptr(-1)
+	if err := settings.Save(st); err != nil {
+		t.Fatal(err)
+	}
 	was := retryPause
 	retryPause = time.Millisecond
 	t.Cleanup(func() { retryPause = was })
@@ -205,6 +241,19 @@ func TestBridgeEchoedRefusalRestsNobody(t *testing.T) {
 	}
 	if code, got := sendTo(s, "/v1/messages", `{"model":"bridge/gemini-3-pro","max_tokens":10,"stream":true,"messages":[{"role":"user","content":"hi"}]}`); code != 200 {
 		t.Fatalf("the next request: %d %.300s", code, got)
+	}
+}
+
+func BenchmarkBridgeEchoedRefusal(b *testing.B) {
+	body := bridgeEchoed("Signed GenAI history contains content outside its Part layout", echoedRequest(590<<10))
+	p := provider.Provider{ID: "bridge", Name: "Bridge"}
+	res := &http.Response{StatusCode: 500, Status: "500 Internal Server Error", Header: http.Header{"Content-Type": {"application/json"}}}
+	b.SetBytes(int64(len(body)))
+	for b.Loop() {
+		w := httptest.NewRecorder()
+		msg := explained(p, "gemini-3-pro", res, body)
+		keepRetry(w.Header(), res.Header, body)
+		writeVendorErrorFrom(w, provider.Anthropic, provider.Anthropic, p, res, msg, body)
 	}
 }
 
