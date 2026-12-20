@@ -297,6 +297,31 @@ func claudeName(model string) string {
 	return name
 }
 
+// ClaudeNative1M reports whether model is a Claude model that Claude Code
+// runs with a native 1M context window by default without a [1m] suffix
+// (Fable models, Sonnet 5+, Haiku 5.5+, and Opus 4.7+). Opus 4.6 and
+// Sonnet 4.6 reach 1M only through [1m] and return false here.
+func ClaudeNative1M(model string) bool {
+	m := claudeNameRe.FindStringSubmatch(strings.ToLower(provider.ClaudeDashed(model)))
+	if m == nil {
+		return false
+	}
+	major, _ := strconv.Atoi(m[2])
+	minor, _ := strconv.Atoi(m[3])
+	switch m[1] {
+	case "fable":
+		return true
+	case "sonnet":
+		return major >= 5
+	case "haiku":
+		return major > 5 || (major == 5 && minor >= 5)
+	case "opus":
+		return major > 4 || (major == 4 && minor >= 7)
+	default:
+		return false
+	}
+}
+
 // claudeEffortsFor is the levels Claude Code sends a model at, as 2.1.285
 // sends them: Opus 4.5 takes up to high, Opus and Sonnet 4.6 skip xhigh, the
 // Haiku and older Claude models none; any higher level runs as the highest
@@ -766,6 +791,7 @@ func claude(home string) *Agent {
 	a.otherCopy = func() bool { return claudeOnlyCindys(a, home) }
 	a.shared = a.Name
 	a.sharedApp = cindyClaudeHere
+	a.sharedApps = []string{"cindy"}
 	return a
 }
 
@@ -3399,14 +3425,14 @@ func claudeDated(opts []Option) []Option {
 	type key struct{ group, value string }
 	alias := map[key]int{}
 	for i, o := range opts {
-		if !dated.MatchString(bare(o.Value)) {
-			alias[key{o.Group, bare(o.Value)}] = i
+		if v := bare(o.Value); catalog.TrimDated(v) == v {
+			alias[key{o.Group, v}] = i
 		}
 	}
 	twins := map[key][]int{}
 	for i, o := range opts {
 		v := bare(o.Value)
-		if base := dated.ReplaceAllString(v, ""); base != v && claudeName(base) != "" {
+		if base := catalog.TrimDated(v); base != v && claudeName(base) != "" {
 			if _, ok := alias[key{o.Group, base}]; ok {
 				twins[key{o.Group, base}] = append(twins[key{o.Group, base}], i)
 			}
