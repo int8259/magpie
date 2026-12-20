@@ -1,0 +1,94 @@
+diff --git a/internal/gateway/codex_socket_keep_test.go b/internal/gateway/codex_socket_keep_test.go
+index 2acbcc511..9624bc566 100644
+--- a/internal/gateway/codex_socket_keep_test.go
++++ b/internal/gateway/codex_socket_keep_test.go
+@@ -274,6 +274,89 @@ func TestCodexKeptSocketClosedMeanwhileGoesWhole(t *testing.T) {
+ 	}
+ }
+ 
++func keptChildTurn(root, child string, items ...string) string {
++	meta := fmt.Sprintf(`"client_metadata":{"session_id":%q,"thread_id":%q,"x-openai-subagent":"collab_spawn","x-codex-parent-thread-id":%q},`, root, child, root)
++	return "{" + meta + keptTurn(root, "gpt-5.5", items...)[1:]
++}
++
++// Siblings share the prompt cache but each continues its own response (#10414).
++func TestCodexKeptSocketSiblingThreads(t *testing.T) {
++	socketOn(t)
++	f := &fakeSocketBackend{keep: true}
++	f.frames = keptReply(f)
++	chatgpt(t, f.ServeHTTP)
++	root := newUUID()
++	ids := []string{newUUID(), newUUID(), newUUID()}
++	var history [3][]string
++	for round := range 10 {
++		if round == 7 {
++			codexKeepDrain()
++		}
++		for i, id := range ids {
++			if round == 4 {
++				history[i] = []string{strings.Replace(userPing, "ping", "short summary", 1), asstPong}
++			}
++			history[i] = append(history[i], strings.Replace(userPing, "ping", fmt.Sprintf("thread %d turn %d", i, round), 1))
++			keptPost(t, "acct-1", keptChildTurn(root, id, history[i]...))
++			n := round*len(ids) + i
++			msg := gjson.ParseBytes(f.turn(n).msg)
++			prev, count := fmt.Sprintf("resp-%d", n-len(ids)+1), 1
++			if round == 0 || round == 4 || round == 7 {
++				prev, count = "", len(history[i])
++			}
++			if msg.Get("prompt_cache_key").String() != root || msg.Get("previous_response_id").String() != prev || len(msg.Get("input").Array()) != count {
++				t.Fatalf("round %d sibling %d: want shared key, previous %q, %d items; got %s", round+1, i, prev, count, msg.Raw)
++			}
++			history[i] = append(history[i], asstPong)
++		}
++	}
++	if f.opened() != 6 {
++		t.Fatalf("got %d connections, want 3 before pool drain and 3 after", f.opened())
++	}
++}
++
++func TestCodexKeptSocketSiblingIdentity(t *testing.T) {
++	root, child := newUUID(), newUUID()
++	r := httptest.NewRequest("POST", provider.CodexBase+"/responses", nil)
++	r.Header.Set("Session-Id", root)
++	r.Header.Set("Thread-Id", root)
++	body := keptChildTurn(root, child, userPing)
++	key := func(body string) string { return codexKeepKey(r, []byte(body)) }
++	plain := keptTurn(root, "gpt-5.5", userPing)
++	for name, other := range map[string]string{
++		"bad id":            strings.Replace(body, child, strings.Repeat("z", 36), 1),
++		"root":              strings.Replace(body, child, root, 1),
++		"review":            strings.Replace(body, "collab_spawn", "review", 1),
++		"different session": strings.Replace(body, root, newUUID(), 1),
++		"no parent":         strings.Replace(body, "x-codex-parent-thread-id", "absent", 1),
++		"custom key":        strings.Replace(body, `"prompt_cache_key":"`+root, `"prompt_cache_key":"manual`, 1),
++	} {
++		if key(other) != key(plain) {
++			t.Errorf("%s changed the socket key", name)
++		}
++	}
++	first := key(body)
++	if first == key(plain) || first == key(keptChildTurn(root, newUUID(), userPing)) || first != key(keptChildTurn(root, child, userAgain)) {
++		t.Fatal("sibling socket keys must be distinct and stable across turns")
++	}
++	if r.Header.Get("Thread-Id") != root || r.Header.Get("Session-Id") != root {
++		t.Fatal("changed the upstream cache headers")
++	}
++	r.Header.Set("Chatgpt-Account-Id", "acct-2")
++	if key(body) == first {
++		t.Fatal("two accounts shared a child's socket")
++	}
++	r.Header.Set("Thread-Id", "explicit")
++	if key(body) != key(plain) {
++		t.Fatal("overrode a distinct thread header")
++	}
++	r.Header.Set("Thread-Id", root)
++	r.URL.Host = "relay.example"
++	if key(body) != key(plain) {
++		t.Fatal("changed a relay's socket key")
++	}
++}
++
+ // Another account's turn of the same conversation never goes on the
+ // first account's socket, nor names its response.
+ func TestCodexKeptSocketIsTheAccounts(t *testing.T) {

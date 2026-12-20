@@ -1,0 +1,47 @@
+diff --git a/internal/gateway/codex_socket_keep.go b/internal/gateway/codex_socket_keep.go
+index 2f5176e83..0405ba286 100644
+--- a/internal/gateway/codex_socket_keep.go
++++ b/internal/gateway/codex_socket_keep.go
+@@ -15,7 +15,10 @@ import (
+ 	"time"
+ 
+ 	"github.com/coder/websocket"
++	"github.com/google/uuid"
+ 	"github.com/tidwall/gjson"
++
++	"github.com/yetone/magpie/internal/provider"
+ )
+ 
+ // A conversation's socket to the ChatGPT backend is kept between its
+@@ -158,13 +161,29 @@ func codexKeepKey(req *http.Request, body []byte) string {
+ 		// x-opencode-session, which is a subagent's parent's, and would
+ 		// put a parent and its subagents on one socket
+ 		if sid = req.Header.Get("X-Opencode-Session-Id"); sid == "" {
+-			// Codex's prompt_cache_key is its thread's id
+ 			if sid = topGet(body, "prompt_cache_key").String(); sid == "" {
+ 				return ""
+ 			}
+ 		}
+ 	}
+-	return codexKeepKeyOf(req, sid, tid)
++	key := codexKeepKeyOf(req, sid, tid)
++	// sessionHeaders can put the root's cache key in both headers. Keep
++	// siblings' response IDs on separate sockets without changing those headers.
++	if len(sid) != 36 || (tid != "" && tid != sid) || !provider.CodexTurnURL(req.URL) {
++		return key
++	}
++	meta := topView(body, "client_metadata")
++	if meta.Get("x-openai-subagent").String() != "collab_spawn" ||
++		meta.Get("session_id").String() != sid || meta.Get("x-codex-parent-thread-id").String() != sid ||
++		topView(body, "prompt_cache_key").String() != sid {
++		return key
++	}
++	child := meta.Get("thread_id").String()
++	if len(child) != 36 || child == sid || uuid.Validate(child) != nil || uuid.Validate(sid) != nil {
++		return key
++	}
++	sum := sha256.Sum256([]byte(key + child))
++	return hex.EncodeToString(sum[:])
+ }
+ 
+ // codexKeepKeyOf is the key of req's conversation named sid and tid.
