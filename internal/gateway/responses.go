@@ -2208,6 +2208,10 @@ type responsesDecoder struct {
 	held    string          // its deltas since they made whole JSON, not given yet
 	whole   jsonWhole       // where its deltas stand in their JSON
 	full    string          // the open call's arguments as its done events give them
+	// A reasoning item can finish while a function call is streaming.
+	// Emitting its seal closes the encoder's open item, losing the call's
+	// remaining arguments (#10996). Keep seals in arrival order until endCall.
+	seals []Event
 	// waiting are the calls added but not given yet, in the order added;
 	// giving, while it lasts, is the call whose lines are being given
 	waiting []*rCall
@@ -2339,6 +2343,10 @@ func (d *responsesDecoder) endCall(emit func(Event)) {
 	if rest != "" {
 		emit(Event{Kind: KToolArgs, Text: rest})
 	}
+	for _, seal := range d.seals {
+		emit(seal)
+	}
+	d.seals = nil
 }
 
 // jsonWhole follows a stream of JSON text, a piece at a time, for whether
@@ -2593,7 +2601,12 @@ func (d *responsesDecoder) decodeEvent(data string, emit func(Event)) error {
 				Item json.RawMessage `json:"item"`
 			}
 			if decodeJSON([]byte(data), &whole) == nil && len(whole.Item) > 0 {
-				emit(Event{Kind: KSealed, Name: sealResponses, ID: ev.Item.ID, Text: string(whole.Item)})
+				seal := Event{Kind: KSealed, Name: sealResponses, ID: ev.Item.ID, Text: string(whole.Item)}
+				if d.calling {
+					d.seals = append(d.seals, seal)
+				} else {
+					emit(seal)
+				}
 			}
 		}
 		if a := ev.Item.Action; ev.Item.Type == "web_search_call" && a != nil && a.Query != "" {
