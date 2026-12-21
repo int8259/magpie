@@ -52,12 +52,18 @@ func (s *Server) serveAgent(w http.ResponseWriter, r *http.Request, from provide
 	}
 	w, body, hooked := gatewayHooks(w, r, from, body)
 	defer hooked()
+	agentMiddleware(w, r, from, body, entering, s.serve)
+}
+
+// agentMiddleware runs once around the agent's request and final reply.
+// A Codex compaction can make several internal summary requests.
+func agentMiddleware(w http.ResponseWriter, r *http.Request, from provider.Protocol, body, entering []byte, next func(http.ResponseWriter, *http.Request, provider.Protocol, []byte)) {
 	agents := gwmw.AgentsWanted(middlewareWanted)
 	if len(agents) == 0 {
 		if !bytes.Equal(body, entering) {
 			r = dropAsSent(r)
 		}
-		s.serve(w, r, from, body)
+		next(w, r, from, body)
 		return
 	}
 	info := gwmw.Info{Protocol: string(from), Model: modelOf(body), Stream: streamOf(body), Path: r.URL.Path, Agent: agentOf(r), Caller: pluginCaller(r.Context())}
@@ -96,7 +102,7 @@ func (s *Server) serveAgent(w http.ResponseWriter, r *http.Request, from provide
 		// a middleware changes it on each try too (onProvider)
 		r = dropAsSent(r)
 	}
-	s.serve(w, r, from, body)
+	next(w, r, from, body)
 }
 
 type triedKey struct{}

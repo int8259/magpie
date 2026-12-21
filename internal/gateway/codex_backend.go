@@ -248,7 +248,7 @@ func (s *Server) codexBackend(w http.ResponseWriter, r *http.Request) {
 			if compact {
 				// on the model set for it, as serve puts each summary
 				// ask of a compaction (codexCompactServed)
-				s.codexCompact(w, r, body)
+				s.codexAgentCompact(w, r, body)
 				return
 			}
 			s.serveAgent(w, r, provider.Responses, body)
@@ -332,7 +332,7 @@ func (s *Server) codexBackend(w http.ResponseWriter, r *http.Request) {
 			// to that account)
 			body, compact := codexInputAs(withModel(body, id), true, s.nativeCompactionFor(id))
 			if compact {
-				s.codexCompact(w, r, body)
+				s.codexAgentCompact(w, r, body)
 				return
 			}
 			s.serveAgent(w, r, provider.Responses, body)
@@ -344,7 +344,7 @@ func (s *Server) codexBackend(w http.ResponseWriter, r *http.Request) {
 		if to := codexMaskRoute(r, rest, body); to != "" {
 			body, compact := codexInputAs(withModel(body, to), true, s.nativeCompactionFor(to))
 			if compact {
-				s.codexCompact(w, r, body)
+				s.codexAgentCompact(w, r, body)
 				return
 			}
 			s.serveAgent(w, r, provider.Responses, body)
@@ -4367,6 +4367,14 @@ func userMessage(text string) map[string]any { return codexsummary.UserMessage(t
 // hayden4608: a slow uplink still sending it at 299s). A minute short of
 // it, as agentQuietMost.
 var compactWithin = 4 * time.Minute
+
+// Run the same middleware as a managed turn, outside the summary retry
+// loop. The account's native passthrough stays outside this path.
+func (s *Server) codexAgentCompact(w http.ResponseWriter, r *http.Request, body []byte) {
+	agentMiddleware(w, r, provider.Responses, body, body, func(w http.ResponseWriter, r *http.Request, _ provider.Protocol, b []byte) {
+		s.codexCompact(w, r, b)
+	})
+}
 
 // codexCompact compacts a conversation held by a magpie model: the model
 // summarises it, and the summary goes back to Codex as the compaction item
