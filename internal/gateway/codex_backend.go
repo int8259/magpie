@@ -218,12 +218,11 @@ func (s *Server) codexBackend(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Models-Etag", codexcat.WithTag(codexCachedListEtag(r), codexListTag()))
 			r = r.WithContext(context.WithValue(r.Context(), codexCatalogReply{}, true))
 			most := s.bodyLimitOf()
-			native := s.nativeCompactionFor(model)
 			// a summary magpie asks for a thread over the limit (one of
 			// inline images, #7938) goes with its images as a note and
 			// long tool outputs clipped, when that brings it under: Codex
 			// is told to compact, and the compaction was refused the same
-			if int64(len(body)) > most && rest == "/responses" && !native {
+			if int64(len(body)) > most && rest == "/responses" && !s.nativeCompactionFor(model) {
 				body = summaryUnder(body, most)
 			}
 			if int64(len(body)) > most {
@@ -244,14 +243,7 @@ func (s *Server) codexBackend(w http.ResponseWriter, r *http.Request) {
 			// or group has, or is turned away (serve, sealedReader)
 			// a provider set to compact natively is asked Codex's own
 			// compaction, and its sealed item goes back as it came (#1099)
-			body, compact := codexInputAs(body, true, native)
-			if compact {
-				// on the model set for it, as serve puts each summary
-				// ask of a compaction (codexCompactServed)
-				s.codexAgentCompact(w, r, body)
-				return
-			}
-			s.serveAgent(w, r, provider.Responses, body)
+			s.serveCodexInput(w, r, body)
 			return
 		}
 		// the ChatGPT backend checks every item id as OpenAI does
@@ -330,24 +322,16 @@ func (s *Server) codexBackend(w http.ResponseWriter, r *http.Request) {
 			// them reads (#2582, #2642: one of Codex's own models compacted
 			// natively whatever the setting, and the conversation was held
 			// to that account)
-			body, compact := codexInputAs(withModel(body, id), true, s.nativeCompactionFor(id))
-			if compact {
-				s.codexAgentCompact(w, r, body)
-				return
-			}
-			s.serveAgent(w, r, provider.Responses, body)
+			body = withModel(body, id)
+			s.serveCodexInput(w, r, body)
 			return
 		}
 		// a turn on Codex's own sign-in that masking would change goes
 		// to the model the user set for that, as written, as one through
 		// magpie's accounts does in serve (maskRouteFor)
 		if to := codexMaskRoute(r, rest, body); to != "" {
-			body, compact := codexInputAs(withModel(body, to), true, s.nativeCompactionFor(to))
-			if compact {
-				s.codexAgentCompact(w, r, body)
-				return
-			}
-			s.serveAgent(w, r, provider.Responses, body)
+			body = withModel(body, to)
+			s.serveCodexInput(w, r, body)
 			return
 		}
 		body, _ = codexInput(body, false)
@@ -4368,12 +4352,41 @@ func userMessage(text string) map[string]any { return codexsummary.UserMessage(t
 // it, as agentQuietMost.
 var compactWithin = 4 * time.Minute
 
-// Run the same middleware as a managed turn, outside the summary retry
-// loop. The account's native passthrough stays outside this path.
-func (s *Server) codexAgentCompact(w http.ResponseWriter, r *http.Request, body []byte) {
-	agentMiddleware(w, r, provider.Responses, body, body, func(w http.ResponseWriter, r *http.Request, _ provider.Protocol, b []byte) {
-		s.codexCompact(w, r, b)
-	})
+// serveCodexInput keeps the trigger until onRequest has chosen the model.
+// Turning it into a summary prompt earlier also loses tools and metadata
+// that a native target needs. The sign-in passthrough never comes here.
+func (s *Server) serveCodexInput(w http.ResponseWriter, r *http.Request, body []byte) {
+	body, _ = codexInputAs(body, true, true)
+	if !compactionTriggerIn(body) {
+		s.serveAgent(w, r, provider.Responses, body)
+		return
+	}
+	asked := modelOf(body)
+	native := s.nativeCompactionFor(asked)
+	next := func(w http.ResponseWriter, r *http.Request, from provider.Protocol, b []byte) {
+		useNative := native
+		if mapped := modelOf(b); mapped != asked {
+			useNative = s.nativeCompactionFor(mapped)
+			// An eligible summary model set by the user still wins over a
+			// mapping to a native target. serve applies it on each summary ask.
+			if useNative && codexCompactTo(r, mapped, false, s.nativeCompactionFor) != "" {
+				useNative = false
+			}
+		}
+		if !useNative {
+			if summary, compact := codexInputAs(b, true, false); compact {
+				s.codexCompact(w, dropAsSent(r), summary)
+				return
+			}
+		}
+		s.serve(w, r, from, b)
+	}
+	if native {
+		// Keep the ordinary agent lifecycle for a native turn.
+		s.serveAgentTo(w, r, provider.Responses, body, next)
+		return
+	}
+	agentMiddleware(w, r, provider.Responses, body, body, next)
 }
 
 // codexCompact compacts a conversation held by a magpie model: the model

@@ -23,6 +23,12 @@ import (
 // search and vision stand-ins) go without them, as their replies are
 // magpie's to read.
 func (s *Server) serveAgent(w http.ResponseWriter, r *http.Request, from provider.Protocol, body []byte) {
+	s.serveAgentTo(w, r, from, body, s.serve)
+}
+
+type agentHandler func(http.ResponseWriter, *http.Request, provider.Protocol, []byte)
+
+func (s *Server) serveAgentTo(w http.ResponseWriter, r *http.Request, from provider.Protocol, body []byte, next agentHandler) {
 	withGatewaySession(w, r)
 	// what came in, for the agent's request kept as it came: changed
 	// below (a hook, a middleware, a held conversation), it goes as
@@ -52,12 +58,12 @@ func (s *Server) serveAgent(w http.ResponseWriter, r *http.Request, from provide
 	}
 	w, body, hooked := gatewayHooks(w, r, from, body)
 	defer hooked()
-	agentMiddleware(w, r, from, body, entering, s.serve)
+	agentMiddleware(w, r, from, body, entering, next)
 }
 
 // agentMiddleware runs once around the agent's request and final reply.
 // A Codex compaction can make several internal summary requests.
-func agentMiddleware(w http.ResponseWriter, r *http.Request, from provider.Protocol, body, entering []byte, next func(http.ResponseWriter, *http.Request, provider.Protocol, []byte)) {
+func agentMiddleware(w http.ResponseWriter, r *http.Request, from provider.Protocol, body, entering []byte, next agentHandler) {
 	agents := gwmw.AgentsWanted(middlewareWanted)
 	if len(agents) == 0 {
 		if !bytes.Equal(body, entering) {

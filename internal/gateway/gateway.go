@@ -3370,11 +3370,8 @@ func (s *Server) handle(from provider.Protocol) http.HandlerFunc {
 			// make, as on CodexPath, and magpie's summaries go back as text;
 			// a provider set to compact natively is asked Codex's own (#1099)
 			if bodyHas(body, `"compaction`) {
-				var compact bool
-				if body, compact = codexInputAs(body, true, s.nativeCompactionFor(modelOf(body))); compact {
-					s.codexCompact(w, r, body)
-					return
-				}
+				s.serveCodexInput(w, withAsSent(r, asSent), body)
+				return
 			}
 		}
 		// kept from here: a title, a compaction or another ask magpie
