@@ -3823,6 +3823,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	subagent := subagentPickOf(r)
 	if subagent == nil {
 		subagent = s.codexSubagentPick(r, agent, call.Kind, call.Model, body, false)
+		if from == provider.Responses && subagent.Moved() && codexAskedOf(r.Context()) == "" {
+			// On /v1/responses Codex asks by magpie's id. Keep the
+			// backend's name for it to compare with stream events (#10911).
+			if p, model, ok := provider.Resolve(subagent.Asked); ok {
+				r = withCodexAsked(r, p.OwnModelID(model))
+			}
+		}
 	}
 	var desktopPick, claudePick *SubagentPick
 	if subagent == nil {
@@ -8485,9 +8492,15 @@ func (s *Server) forward(ctx context.Context, p provider.Provider, to provider.P
 	// (#4145), not one asked before it
 	defer func() {
 		if err == nil {
-			heardReplyFor(ctx, p, model, in, res)
+			sent := model
+			if p.Account != nil && p.Account.Agent == "codex" && fromCodex(in) {
+				// A local alias is still the same model in the backend's
+				// reply header and in its stream events.
+				sent = p.OwnModelID(model)
+			}
+			heardReplyFor(ctx, p, sent, in, res)
 			// nor in the stream's events (served_events.go)
-			codexEventsOnlyMovedFor(ctx, model, in, res)
+			codexEventsOnlyMovedFor(ctx, sent, in, res)
 			noteWireModel(ctx, p, res)
 			notePluginShape(p, res)
 			s.network.heardNet() // the network is up (offline.go)

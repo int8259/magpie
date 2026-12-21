@@ -27,6 +27,7 @@ func eventsBackend(t *testing.T, ran func(sent string) string) {
 			return
 		}
 		m := ran(modelOf(b))
+		w.Header().Set("OpenAI-Model", m)
 		w.Header().Set("Content-Type", "text/event-stream")
 		io.WriteString(w, sse(
 			`data: {"type":"response.created","response":{"id":"r1","model":"`+modelOf(b)+`","headers":{"openai-model":"`+m+`"}}}`,
@@ -58,6 +59,19 @@ func eventModels(body string) (models []string, state string) {
 	return models, state
 }
 
+func codexEventAccounts(t *testing.T, spares ...string) {
+	t.Helper()
+	codexSignedIn(t, spares...)
+	// the account's models, as its list names them
+	home, _ := os.UserHomeDir()
+	if err := os.WriteFile(filepath.Join(home, ".codex", "models_cache.json"), []byte(`{"etag":"\"v1\"","models":[
+				{"slug":"gpt-5.5","display_name":"GPT-5.5","visibility":"list","priority":1,"context_window":272000},
+				{"slug":"gpt-6-astra","display_name":"GPT-6 Astra","visibility":"list","priority":2,"context_window":272000}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	provider.ForgetAccounts()
+}
+
 // Mashiro77777777 and Archivemylife on X: Codex reads the model that ran
 // a turn off the stream's events as it does off the reply's openai-model
 // header, and warns its user that the account was flagged when it isn't
@@ -81,13 +95,7 @@ func TestCodexEventsNotToldOfAMoveOfMagpies(t *testing.T) {
 		{"Codex's own sign-in", nil, provider.CodexSubagentLead, "gpt-5.6-luna", "gpt-5.5", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			codexSignedIn(t, tc.spares...)
-			// the account's models, as its list names them
-			home, _ := os.UserHomeDir()
-			os.WriteFile(filepath.Join(home, ".codex", "models_cache.json"), []byte(`{"etag":"\"v1\"","models":[
-				{"slug":"gpt-5.5","display_name":"GPT-5.5","visibility":"list","priority":1,"context_window":272000},
-				{"slug":"gpt-6-astra","display_name":"GPT-6 Astra","visibility":"list","priority":2,"context_window":272000}]}`), 0o644)
-			provider.ForgetAccounts()
+			codexEventAccounts(t, tc.spares...)
 			moved := false
 			eventsBackend(t, func(sent string) string {
 				if moved {
@@ -165,5 +173,78 @@ func TestServedEventsFilterKeepsTheRest(t *testing.T) {
 	codexEventsOnlyMoved(res, "gpt-5.5", "gpt-5.5")
 	if res.Body != body {
 		t.Fatal("a turn sent as asked had its stream filtered")
+	}
+}
+
+// A Codex custom provider sends provider/model IDs to /v1/responses.
+// Only a move made by magpie should disappear from the stream (#10911).
+func TestCodexResponsesSubagentEvents(t *testing.T) {
+	const astra = "codex/gpt-6-astra"
+	const five = "codex/gpt-5.5"
+	for _, tc := range []struct {
+		name, asked, set, sent, backend, want string
+	}{
+		{"moved", five, astra, "gpt-6-astra", "", ""},
+		{"backend moved again", five, astra, "gpt-6-astra", "gpt-5.2", "gpt-5.2"},
+		{"unchanged", astra, astra, "gpt-6-astra", "", "gpt-6-astra"},
+		{"unavailable", five, "codex/gpt-9", "gpt-5.5", "", "gpt-5.5"},
+		{"group moves", five, "group/workers", "gpt-6-astra", "", ""},
+		{"alias to same group member", "codex/astra", "group/workers", "gpt-6-astra", "", "gpt-6-astra"},
+		{"moved to alias", five, "codex/astra", "gpt-6-astra", "", ""},
+		{"same model by alias", astra, "codex/astra", "gpt-6-astra", "", "gpt-6-astra"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			codexEventAccounts(t, "spare@example.com")
+			if tc.set == "group/workers" {
+				if err := provider.SaveGroup(provider.Group{ID: "workers", Name: "workers", Members: []string{astra}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.set == "codex/astra" || tc.asked == "codex/astra" {
+				if _, _, err := provider.SetModelID(astra, "astra"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			eventsBackend(t, func(sent string) string {
+				if sent != tc.sent {
+					t.Errorf("sent %q, want %q", sent, tc.sent)
+				}
+				if tc.backend != "" {
+					return tc.backend
+				}
+				return sent
+			})
+			if err := provider.SetCodexSubagentModel(tc.set); err != nil {
+				t.Fatal(err)
+			}
+			s := New()
+			body := `{"model":"` + tc.asked + `","stream":true,"input":[` + plainTask + `]}`
+			req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(body))
+			req.Header.Set("User-Agent", "codex_cli_rs/0.159.0")
+			req.Header.Set("x-openai-subagent", "collab_spawn")
+			req.Header.Set("x-codex-parent-thread-id", "lead-1")
+			rec := httptest.NewRecorder()
+			s.Handler().ServeHTTP(rec, req)
+			if rec.Code != 200 || !strings.Contains(rec.Body.String(), "pong") {
+				t.Fatalf("subagent: %d %s", rec.Code, rec.Body.String())
+			}
+			if pick := lastRoute(s).Subagent; pick.Moved() != (tc.asked != tc.set && tc.set != "codex/gpt-9") {
+				t.Fatalf("unexpected subagent routing: %+v", pick)
+			}
+			if got := rec.Header().Get("OpenAI-Model"); got != tc.backend {
+				t.Errorf("reply model %q, want %q", got, tc.backend)
+			}
+			models, state := eventModels(rec.Body.String())
+			if state != "ts-1" {
+				t.Errorf("turn state %q", state)
+			}
+			if tc.want == "" {
+				if len(models) != 0 {
+					t.Errorf("events exposed magpie's move: %q", models)
+				}
+			} else if len(models) != 2 || models[0] != tc.want || models[1] != tc.want {
+				t.Errorf("event models %q, want %q twice", models, tc.want)
+			}
+		})
 	}
 }

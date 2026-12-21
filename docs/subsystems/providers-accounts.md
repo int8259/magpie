@@ -1372,8 +1372,11 @@ and `TestHistoricalWindowHoldsUsesEachWindowsOwnReading`.
   `forward` and the relay); one naming a model the backend moved the turn
   to, or the one asked, and every other byte go as they came, and a turn
   sent as asked is passed untouched (Mashiro77777777 and Archivemylife on
-  X). Codex calling `/v1/responses` instead of the backend's path has no
-  asked model kept, so its events go as they came (#10911).
+  X). On `/v1/responses`, when magpie moves a Codex subagent, it resolves
+  the requested model to the provider's own ID before comparing it with
+  the model sent. A provider prefix or local alias alone leaves the
+  stream's model headers intact. A backend move still reaches Codex in
+  the reply header and events (#10911, `TestCodexResponsesSubagentEvents`).
   `TestCodexToldOfATurnTheBackendMoved`, `TestCodexNotToldOfAMoveOfMagpies`,
   `TestCodexEventsNotToldOfAMoveOfMagpies`, `TestServedEventsFilterKeepsTheRest`.
   - `ServedStats` (`POST /api/served/stats`, which sends nothing) reads
