@@ -291,25 +291,35 @@ func TestBridgeEchoedSystemWordsLearnNothing(t *testing.T) {
 func BenchmarkWriteVendorErrorFrom(b *testing.B) {
 	p := provider.Provider{ID: "bridge", Name: "Bridge"}
 	res := &http.Response{StatusCode: 500, Status: "500 Internal Server Error", Header: http.Header{"Content-Type": {"application/json"}}}
-	for _, tc := range []struct {
-		name string
-		body []byte
-	}{
-		{"Small", []byte(`{"error":{"message":"server busy","type":"bad_response_status_code"}}`)},
-		{"Echo590K", bridgeEchoed("Signed GenAI history contains content outside its Part layout", echoedRequest(590<<10))},
-	} {
-		msg := explained(p, "gemini-3-pro", res, tc.body)
-		for _, m := range []struct {
-			name string
-			text string
-		}{{"Explained", msg}, {"Default", ""}} {
-			b.Run(tc.name+"/"+m.name, func(b *testing.B) {
-				b.ReportAllocs()
-				for b.Loop() {
-					writeVendorErrorFrom(httptest.NewRecorder(), provider.Anthropic, provider.Anthropic, p, res, m.text, tc.body)
-				}
-			})
-		}
+	// Build only the selected fixture, and keep the caller's explanation
+	// outside the timed loop (#10905).
+	for _, name := range []string{"Small", "Echo590K", "Echo24MB", "Plain24MB"} {
+		b.Run(name, func(b *testing.B) {
+			var body []byte
+			switch name {
+			case "Small":
+				body = []byte(`{"error":{"message":"server busy","type":"bad_response_status_code"}}`)
+			case "Echo590K":
+				body = bridgeEchoed("Signed GenAI history contains content outside its Part layout", echoedRequest(590<<10))
+			case "Echo24MB":
+				body = bridgeEchoed("Signed GenAI history contains content outside its Part layout", echoedRequest(24<<20))
+			case "Plain24MB":
+				body = mustJSON(map[string]any{"error": map[string]any{"message": "Internal error: " + strings.Repeat("the quick brown fox requests a quiet queue; ", (24<<20)/44)}})
+			}
+			for _, mode := range []string{"Explained", "Default"} {
+				b.Run(mode, func(b *testing.B) {
+					msg := ""
+					if mode == "Explained" {
+						msg = explained(p, "gemini-3-pro", res, body)
+					}
+					b.ReportAllocs()
+					b.SetBytes(int64(len(body)))
+					for b.Loop() {
+						writeVendorErrorFrom(httptest.NewRecorder(), provider.Anthropic, provider.Anthropic, p, res, msg, body)
+					}
+				})
+			}
+		})
 	}
 }
 
