@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -172,5 +173,65 @@ func TestSearchingFromAnotherMagpie(t *testing.T) {
 		if seen != c.want {
 			t.Errorf("%s: searching = %v", c.ua, seen)
 		}
+	}
+}
+
+// A remote's hand-entered models carry no search claim. Only those
+// explicitly marked native may be used to search for other models.
+func TestRemoteSearcherCatalog(t *testing.T) {
+	fresh(t)
+	p := provider.Provider{ID: "office", Name: "Office", Preset: provider.RemoteMagpiePreset, Chat: "http://127.0.0.1:1/v1", Key: "k", Models: []string{"relay/other", "manual", "relay/native"}}
+	if err := provider.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	ms := []catalog.Model{{ID: "relay/other", WebSearch: searchMagpie}, {ID: "relay/native", WebSearch: searchNative}, {ID: "relay/plain"}}
+	if err := catalog.SaveLive(p.ID, p.Chat, ms); err != nil {
+		t.Fatal(err)
+	}
+	all := searcherModels(p)
+	if len(all) != 4 || all[3].ID != "manual" {
+		t.Fatalf("listed and manual models: %+v", all)
+	}
+	choices := Searchers()
+	if len(choices) != 1 || len(choices[0].Models) != 1 || choices[0].Models[0].ID != "relay/native" || choices[0].Small != "relay/native" {
+		t.Fatalf("unexpected remote searchers: %+v", choices)
+	}
+}
+
+// #10997: build both the Settings list and the automatic searcher's
+// candidates on a cold pick, with no network requests.
+func BenchmarkRemoteSearchers(b *testing.B) {
+	for _, n := range []int{100, 1000, 2265} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			home := b.TempDir()
+			for _, k := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "APPDATA", "LOCALAPPDATA"} {
+				b.Setenv(k, home)
+			}
+			p := provider.Provider{ID: "office" + strconv.Itoa(n), Name: "Office", Preset: provider.RemoteMagpiePreset, Chat: "http://127.0.0.1:1/v1", Key: "k"}
+			if err := provider.Save(p); err != nil {
+				b.Fatal(err)
+			}
+			ms := make([]catalog.Model, n)
+			for i := range ms {
+				id := "relay/model-" + strconv.Itoa(i)
+				ms[i] = catalog.Model{ID: id, Name: id, WebSearch: searchMagpie}
+				if i%10 == 0 {
+					ms[i].WebSearch = searchNative
+				}
+			}
+			if err := catalog.SaveLive(p.ID, p.Chat, ms); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				smallKept.mu.Lock()
+				clear(smallKept.of)
+				smallKept.mu.Unlock()
+				choices := Searchers()
+				if len(choices) != 1 || len(choices[0].Models) != (n+9)/10 || choices[0].Small == "" {
+					b.Fatalf("missing remote searcher for %d models", n)
+				}
+			}
+		})
 	}
 }

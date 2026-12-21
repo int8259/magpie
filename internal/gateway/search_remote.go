@@ -38,8 +38,9 @@ func remoteSearch(p provider.Provider, model string) string {
 	if !p.IsRemoteMagpie() {
 		return ""
 	}
-	if i := slices.IndexFunc(p.Available(), func(m catalog.Model) bool { return m.ID == model }); i >= 0 {
-		return p.Available()[i].WebSearch
+	ms := p.Available()
+	if i := slices.IndexFunc(ms, func(m catalog.Model) bool { return m.ID == model }); i >= 0 {
+		return ms[i].WebSearch
 	}
 	return ""
 }
@@ -48,6 +49,16 @@ func remoteSearch(p provider.Provider, model string) string {
 // of its models, which makes it one this magpie may search with.
 func remoteSearchesAny(p provider.Provider) bool {
 	return p.IsRemoteMagpie() && slices.ContainsFunc(p.Available(), func(m catalog.Model) bool { return m.WebSearch == searchNative })
+}
+
+// A model from Available or Exposed already carries the remote's search
+// capability. Looking it up by ID again rebuilt the whole catalog for
+// every candidate (#10997). Hand-entered models have no such claim.
+func searchableListedModel(p provider.Provider, m catalog.Model) bool {
+	if p.IsRemoteMagpie() {
+		return m.WebSearch == searchNative
+	}
+	return searchableModel(p, m.ID)
 }
 
 // searchableModel is a model of p that magpie may search with: a Gemini

@@ -608,7 +608,7 @@ func Searchers() []SearcherChoice {
 		}
 		var ms []catalog.Model
 		for _, m := range searcherModels(p) {
-			if !provider.IsGroupRef(m.ID) && searchableModel(p, m.ID) {
+			if !provider.IsGroupRef(m.ID) && searchableListedModel(p, m) {
 				ms = append(ms, m)
 			}
 		}
@@ -629,8 +629,12 @@ func Searchers() []SearcherChoice {
 func searcherModels(p provider.Provider) []catalog.Model {
 	avail := p.Available()
 	out := avail
+	listed := make(map[string]struct{}, len(avail))
+	for _, m := range avail {
+		listed[m.ID] = struct{}{}
+	}
 	for _, m := range p.ExposedOf(avail) {
-		if !slices.ContainsFunc(avail, func(a catalog.Model) bool { return a.ID == m.ID }) {
+		if _, ok := listed[m.ID]; !ok {
 			if len(out) == len(avail) {
 				out = slices.Clone(avail)
 			}
@@ -885,7 +889,7 @@ func searcherCand(p provider.Provider) (smallCand, bool) {
 	// provider's list's, which keptSmallCands is kept by
 	var keep func(catalog.Model) bool
 	if googleAccount(p) || geminiKeySearches(p) || p.IsRemoteMagpie() || partSearcher(p) {
-		keep = func(m catalog.Model) bool { return searchableModel(p, m.ID) }
+		keep = func(m catalog.Model) bool { return searchableListedModel(p, m) }
 	}
 	return smallReadyOf(p, keptSmallCands(p, "search", keep), provider.Anthropic)
 }
