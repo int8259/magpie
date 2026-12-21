@@ -64,13 +64,23 @@ window.refetchModels = async function refetchModels(p, refresh) {
     // and a plugin's options as the form has them, saved or not
     // (withtee on X: "Free models only" turned off still listed the
     // free models alone until a Save)
-    const r = await api("provider/models", { ...asTyped(), ...(draft?.pluginOptions ? { pluginOptions: draft.pluginOptions } : {}), id: p.id });
+    const form = draft;
+    const body = { ...asTyped(), id: p.id };
+    if (form?.pluginOptions) body.pluginOptions = form.pluginOptions;
+    if (p.takesListOff && form) body.listOff = !!form.listOff;
+    const r = await api("provider/models", body);
+    if (r.preview) {
+      if (draft !== form || editing !== p.id) return;
+      previewLists.set(form, r.preview);
+      unpickedShown = p.id;
+    }
     // picks the vendor dropped leave this editor's draft too, or Save put them back
     if (r.dropped?.length && editing === p.id && draft) draft.chosen = draft.chosen.filter((x) => !r.dropped.includes(x));
     // and how it differs from the list before, a second longer to read it (chen on Discord),
     // with the models in it new to the user and not picked (canlee886 on X)
     const said = [t("{p}: {n} models", { p: p.name, n: r.count }), ...fetchSaid(r, editing === p.id && draft?.chosen)].join(" · ");
     status(said, "ok", statusShown(said, 3500) + 1000);
+    if (r.preview) return renderProviders();
     // the redraw keeps the draft and its picks (#464)
     await loadProviders();
   } catch (e) { statusErr(e); refresh.classList.remove("busy"); }
