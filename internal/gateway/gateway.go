@@ -372,6 +372,7 @@ const (
 	movedStandIn     = "stand-in"     // a model magpie doesn't serve: the one the agent's config names
 	movedCodexTurn   = "codex-turn"   // Codex's memory or auto-review call: its last turn's model
 	movedCodexFollow = "codex-follow" // Codex's memory call on a bare default of its own magpie serves, nothing set for it: the conversation's model
+	movedCodexSmall  = "codex-small"  // Codex's memory or prompt-suggestion call for a small model no provider of its conversation's serves: the stand-in set for it
 	movedPrivacy     = "privacy"      // a request masking would change: Settings › Privacy & Security's model for it
 )
 
@@ -2795,9 +2796,23 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 			// each routing group's members, looked up once a list, for
 			// another magpie's magpie_prefers
 			var membersOf func(string) []provider.Member
+			var memberHasPDF func(id, model string) bool
 			if magpie {
 				find := provider.FoundOnce(provider.GroupFinder())
 				membersOf = func(id string) []provider.Member { _, ms, _ := find(id); return ms }
+				var pdfModels map[[2]string]bool
+				memberHasPDF = func(id, model string) bool {
+					if pdfModels == nil {
+						served := provider.Served()
+						pdfModels = make(map[[2]string]bool, len(served))
+						for _, se := range served {
+							if se.Group == "" && se.Provider != nil && slices.Contains(se.Inputs, "pdf") {
+								pdfModels[[2]string{se.Provider.ID, se.Model}] = true
+							}
+						}
+					}
+					return pdfModels[[2]string{id, model}]
+				}
 			}
 			// each model by its bare id as well, after the provider/model ids,
 			// when the user asked for it (settings.BareModelIDs): a client
@@ -2906,6 +2921,14 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 					// X: a group ticked there showed none of its Codex)
 					if cards, ok := provider.GroupCards(e, membersOf); ok {
 						m["magpie_cards"] = cards
+					}
+					// whether this magpie safely takes inline PDFs as Chat
+					// file parts for this model (chatPDFOn), so another
+					// magpie forwarding through remote-magpie preserves PDFs
+					// without sending Chat file parts to third-party Chat
+					// upstreams (#934)
+					if entryChatPDF(e, membersOf, memberHasPDF) {
+						m["magpie_chat_pdf"] = true
 					}
 				}
 				// for DeepSeek Harness: the same name as its name. Its
@@ -4091,8 +4114,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	} else if m := codexSuggestionsTo(r, agent, call.Kind, asked); m != "" {
 		asked = m
 		move(m, movedCodexSuggestions)
-	} else if m := s.codexSuggestionsBeside(r, agent, call.Kind, came, asked, body); m != "" {
+	} else if m, why := s.codexSuggestionsBeside(r, agent, call.Kind, came, asked, body); m != "" {
 		asked = m // the same model, from the conversation's own provider
+		move(m, why)
 	}
 	// a Codex subagent on the model set for Codex's subagents, whatever
 	// its lead asked for (willz on Discord), and a Claude Desktop
@@ -9270,6 +9294,15 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 	// wrote them, not the input it runs. Translated, it is offered as a
 	// function, and the call gives its input back
 	if relay && from == provider.Chat && chatHasCustomTool(body) {
+		relay, ownAPI = false, true
+	}
+	// an inline PDF translated into a Chat file part by another magpie
+	// (magpie_chat_pdf, e.g. for a mixed routing group) must not be relayed
+	// raw to a third-party Chat upstream (#934) or a non-PDF plugin model:
+	// drop out of relay so buildFor downgrades it back to attachmentText.
+	if relay && from == provider.Chat && translatedFromRemoteMagpie(r) &&
+		!(chatPDFOn(p, provider.Chat, model) && takesPDF(p.ID, model)) &&
+		chatHasInlinePDF(body) {
 		relay, ownAPI = false, true
 	}
 	// Codex's compaction trigger, or a compaction sealed where native
@@ -14804,7 +14837,7 @@ func buildFor(p provider.Provider, proto provider.Protocol, r *Request, model st
 		}
 		r = &c
 	}
-	if chatPDFOn(p, proto) && anyPart(r, isPDF) && takesPDF(p.ID, model) {
+	if chatPDFOn(p, proto, model) && anyPart(r, isPDF) && takesPDF(p.ID, model) {
 		c := *r
 		c.pdfOn = true
 		r = &c
@@ -14972,6 +15005,7 @@ func keepThroughSilence(every time.Duration, lock sync.Locker, keep func()) (hea
 	done, over := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(over)
+		defer contained("a quiet reply's keeping alive")
 		tick := time.NewTicker(every)
 		defer tick.Stop()
 		for {
@@ -14985,9 +15019,11 @@ func keepThroughSilence(every time.Duration, lock sync.Locker, keep func()) (hea
 				if quiet >= translatedQuietLongest {
 					continue
 				}
-				lock.Lock()
-				keep()
-				lock.Unlock()
+				func() {
+					lock.Lock()
+					defer lock.Unlock()
+					keep()
+				}()
 			}
 		}
 	}()

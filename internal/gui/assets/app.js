@@ -6609,9 +6609,9 @@ function renderProviders(quiet) {
     if (!key.title.includes(label)) key.title = (p.account && !lapsed ? accountPlan(p.account) : label) + " · " + key.title;
     const chev = el("span", "chev");
     chev.append(svg(CHEV_R, 11, 1.7));
-    // a provider on is listed, and tried, in the order the user puts it in
+    // a provider is listed, and tried, in the order the user puts it in
     // (#499): its logo is the handle, as an agent row's is
-    row.append(p.off ? icon(p.icon || "generic") : providerHandle(p, row), who, uses, key, providerSwitch(p), chev);
+    row.append(providerHandle(p, row), who, uses, key, providerSwitch(p), chev);
     // right-click: Move to Top, Move Up, Move Down, Move to Bottom (#1614),
     // Move to group, Remove (pvgroups.js); a row switched off too
     row.oncontextmenu = (ev) => { ev.preventDefault(); pvg().then(() => self.pvMenu?.(row.querySelector(".pv-handle") || row.firstChild, p, { x: ev.clientX, y: ev.clientY })); };
@@ -6667,14 +6667,15 @@ function renderProviders(quiet) {
 const pvIds = () => new Set((providers?.providers || []).map((p) => p.id));
 const pvMarkAdded = (w) => { const ids = [...pvIds()].filter((id) => !w.has(id)); ids.length && import("./pvadded.js").then(() => pvAddedQueue(ids), () => {}); };
 
-// providerHandle is an on row's logo and its handle (#499): drag, or
-// Alt+↑/↓, sets the order providers are tried in; a click opens the row.
+// providerHandle is a row's logo and its handle (#499): drag, or Alt+↑/↓,
+// sets the order providers are tried in; a click opens the row. One off
+// moves among the ones off (chen on Discord).
 let providerArranging = false;
 function providerHandle(p, row) {
   const b = el("button", "ag-handle pv-handle");
   b.type = "button";
   b.setAttribute("aria-label", t("Arrange {agent}", { agent: p.name }));
-  b.title = t("Drag to reorder — a model several providers serve goes to the higher one first · Alt+↑/↓ to move") + " · " + t("right-click to move it to the top or the bottom");
+  b.title = p.off ? t("Drag to reorder · Alt+↑/↓ to move") : t("Drag to reorder — a model several providers serve goes to the higher one first · Alt+↑/↓ to move") + " · " + t("right-click to move it to the top or the bottom");
   b.append(icon(p.icon || "generic"));
   b.onkeydown = (e) => {
     if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
@@ -6682,7 +6683,7 @@ function providerHandle(p, row) {
     e.stopPropagation();
     const up = e.key === "ArrowUp";
     // Alt+Shift+↑/↓: all the way to the top or the bottom
-    if (e.shiftKey) arrangeProvider(p.id, up ? 0 : onProviderIds().length - 1, true);
+    if (e.shiftKey) arrangeProvider(p.id, up ? 0 : onProviderIds(p.off).length - 1, true);
     else stepProvider(p.id, up ? -1 : 1, true);
   };
   b.addEventListener("click", (e) => { if (b.dataset.dragged) { e.stopPropagation(); e.preventDefault(); } });
@@ -6690,9 +6691,9 @@ function providerHandle(p, row) {
     if (providerArranging) return;
     // among the rows of its own list: no group's, or its group's
     const list = row.parentElement;
-    const rows = [...list.children].filter((r) => r.matches(".provider:not([hidden], .off)"));
+    const rows = pvMates(row);
     providerArranging = dragRows(e, b, row, list, rows,
-      (to) => arrangeProvider(p.id, shownToOn(rows[to]?.dataset.id)), () => { closeProtoMenu(); closeAgentMenu(); }, () => {
+      (to) => arrangeProvider(p.id, onProviderIds(p.off).indexOf(rows[to]?.dataset.id)), () => { closeProtoMenu(); closeAgentMenu(); }, () => {
         providerArranging = false;
         if (accountRenderPending && !accountArranging) { accountRenderPending = false; renderProviders(); }
       });
@@ -6700,14 +6701,14 @@ function providerHandle(p, row) {
   return b;
 }
 
-// While searching, a row moves among those shown, in its own group.
-const onProviderIds = () => providers.providers.filter((x) => !x.off).map((x) => x.id);
-const shownProviderIds = (id) => [...$(`.row.provider[data-id="${CSS.escape(id)}"]`)?.parentElement.children || []].filter((r) => r.matches(".provider:not([hidden], .off)")).map((r) => r.dataset.id);
-const shownToOn = (id) => (id ? onProviderIds().indexOf(id) : -1);
+// While searching, a row moves among those shown, in its own group; the
+// ones on and the ones off each keep to their own.
+const onProviderIds = (off) => providers.providers.filter((x) => !x.off === !off).map((x) => x.id);
+const pvMates = (row) => [...row?.parentElement.children || []].filter((r) => r.matches(".provider:not([hidden])") && r.matches(".off") === row.matches(".off"));
+const shownProviderIds = (id) => pvMates($(`.row.provider[data-id="${CSS.escape(id)}"]`)).map((r) => r.dataset.id);
 function stepProvider(id, by, keyboard) {
-  const shown = shownProviderIds(id), i = shown.indexOf(id);
-  if (i < 0 || i + by < 0 || i + by >= shown.length) return;
-  arrangeProvider(id, shownToOn(shown[i + by]), keyboard);
+  const shown = shownProviderIds(id), to = shown[shown.indexOf(id) + by];
+  if (to) arrangeProvider(id, onProviderIds(provById(id)?.off).indexOf(to), keyboard);
 }
 
 // Select (eiyuuzaki2333 on X: many providers added, removed one at a
@@ -6782,12 +6783,11 @@ function findProviders() {
 // its new order at once and put back if the save fails.
 async function arrangeProvider(id, to, keyboard) {
   const prev = providers;
-  const on = prev.providers.filter((p) => !p.off).map((p) => p.id);
-  const from = on.indexOf(id);
+  const off = provById(id)?.off, on = onProviderIds(off), from = on.indexOf(id);
   if (from < 0 || to < 0 || to >= on.length || to === from) return;
   on.splice(to, 0, ...on.splice(from, 1));
   let k = 0;
-  const order = prev.providers.map((p) => (p.off ? p.id : on[k++]));
+  const order = prev.providers.map((p) => (!p.off === !off ? on[k++] : p.id));
   const byId = new Map(prev.providers.map((p) => [p.id, p]));
   const handle = () => $(`.row.provider[data-id="${CSS.escape(id)}"] .pv-handle`);
   providers = { ...prev, providers: order.map((x) => byId.get(x)) };
@@ -7242,49 +7242,6 @@ function sortBy(list, items, onPick) {
 }
 // a comparer of names for a pick: A→Z, or Z→A
 const byName = (pick, nameOf = (x) => x.name) => (a, b) => (pick === "za" ? -1 : 1) * nameOf(a).localeCompare(nameOf(b));
-
-// A small highlighter for the four snippet dialects: strings, comments,
-// keywords, numbers, calls, and the env vars and flags shells care about.
-const KEYWORDS = {
-  python: /^(from|import|def|return|await|async|for|in|if|else|None|True|False)$/,
-  node: /^(import|from|const|let|await|async|new|return|function|export|default)$/,
-  shell: /^(export|curl)$/,
-  curl: /^(curl|curl\.exe)$/,
-};
-function highlight(code, lang) {
-  const re = lang === "node"
-    ? /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\/\/.*)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)(?=\s*\()|([A-Za-z_$][\w$]*)|(\s+|.)/g
-    : /("(?:[^"\\]|\\.)*"|'[^']*')|(#.*)|(\b\d+(?:\.\d+)?\b(?=[,\s\]}]))|(-{1,2}[A-Za-z][\w-]*)|([A-Z][A-Z0-9_]+)(?==)|([A-Za-z_][\w.]*)(?=\s*\()|([A-Za-z_][\w.]*)|(\\\n|`\n)|(\s+|.)/g;
-  const out = document.createDocumentFragment();
-  const kw = KEYWORDS[lang] || KEYWORDS.shell;
-  let m;
-  while ((m = re.exec(code))) {
-    // an unquoted value after "=" is a string too; found here, as a
-    // lookbehind in the pattern is a syntax error before Safari 16.4 (#220)
-    if (lang !== "node" && !m[1] && code[m.index - 1] === "=") {
-      const v = /\S+/y;
-      v.lastIndex = m.index;
-      const s = v.exec(code);
-      if (s) {
-        out.append(el("span", "tk-s", s[0]));
-        re.lastIndex = m.index + s[0].length;
-        continue;
-      }
-    }
-    let cls = "";
-    if (lang === "node") {
-      if (m[1]) cls = "s"; else if (m[2]) cls = "c"; else if (m[3]) cls = "n";
-      else if (m[4]) cls = kw.test(m[4]) ? "k" : "f"; else if (m[5] && kw.test(m[5])) cls = "k";
-    } else {
-      if (m[1]) cls = "s"; else if (m[2]) cls = "c"; else if (m[3]) cls = "n"; else if (m[4]) cls = "o";
-      else if (m[5]) cls = "v"; else if (m[6]) cls = kw.test(m[6]) ? "k" : "f"; else if (m[7] && kw.test(m[7])) cls = "k";
-      else if (m[9]) cls = "o";
-    }
-    if (cls) out.append(el("span", "tk-" + cls, m[0]));
-    else out.append(m[0]);
-  }
-  return out;
-}
 
 // The request archive: each call, secrets out, kept in sync's S3 bucket (or Azure Blob container) or
 // else a folder here (gateway/archive*.go), read back by its Usage row. Its
@@ -9290,7 +9247,7 @@ function closeModal() {
     // list, gives the focus back to its option
     const sheet = $(adding ? "#addSheet" : "#pvBelow");
     if (!sheet.hidden && !$("#view-providers").hidden) {
-      const option = addReturnPick && sheet.querySelector(`[data-pick="${CSS.escape(addReturnPick)}"]`);
+      const at = `[data-pick="${CSS.escape(addReturnPick || "")}"]`, option = !adding && $("#pvDock:not([inert]) " + at) || sheet.querySelector(at);
       (option || sheet.querySelector(".find"))?.focus(NO_SCROLL);
     }
   });
@@ -20540,7 +20497,7 @@ const AGENT_PREFS = {
   // the subagents' switch and their model side by side: the model of
   // another provider's takes a GPT lead's subagents only with it on
   // (zhb10087 on X)
-  codex: ["codexAgentsV1Row", "codexSubagentModelRow", "codexOpenRow", "codexServiceTierRow", "codexClientRow", "fullContextRow", "codexAsyncRow", "codexTitlesRow", "codexDescriptionsRow", "codexPredictionsRow", "codexSuggestionsRow", "codexAutoReviewRow", "codexMemoriesRow", "codexImagesRow"],
+  codex: ["codexAgentsV1Row", "codexSubagentModelRow", "codexOpenRow", "codexServiceTierRow", "codexClientRow", "fullContextRow", "codexAsyncRow", "codexTitlesRow", "codexDescriptionsRow", "codexPredictionsRow", "codexSuggestionsRow", "codexSmallModelRow", "codexAutoReviewRow", "codexMemoriesRow", "codexImagesRow"],
   claude: ["fullContextRow"],
   grok: ["fullContextRow"],
 };
@@ -20697,6 +20654,7 @@ function renderAgentPrefs() {
   renderCodexDescriptions(s);
   renderCodexPredictions(s);
   renderCodexSuggestions(s);
+  renderCodexSmall(s);
   renderCodexAutoReview(s);
   renderCodexMemories();
   renderCodexSubagentModel();
@@ -20841,6 +20799,10 @@ function renderCodexTitles(s) { codexSidePick(s, "codexTitles", "Codex thread ti
 // the model the Codex app's prompt suggestions go on (@0xcb198609 on X);
 // Codex's own setting turns them off, said in the row's tooltip
 function renderCodexSuggestions(s) { codexOwnPick(s, "codexSuggestions", "Codex prompt suggestions", "codex-suggestions"); }
+
+// the stand-in for the small model Codex asks for in the background,
+// where the conversation's providers lack it (#11705)
+function renderCodexSmall(s) { codexPick(s, "codexSmallModel", "Codex small-model stand-in", "codex-small", [{ value: "", label: t("None"), icon: "generic", reset: true }]); }
 
 // Codex's auto-review model (#938)
 function renderCodexAutoReview(s) {

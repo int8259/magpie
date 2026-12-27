@@ -1313,7 +1313,7 @@ func settingsState() settingsJSON {
 	s.TranslateMissing = translateMissing(s.Translate)
 	s.TranslateSkillsTo = skillsStateOf(s.Settings, s.TranslateAuto)
 	s.GroupDraftMissing = translateMissing(s.GroupDraft)
-	for _, v := range []string{s.CodexTitles, s.CodexDescriptions, s.CodexPredictions, s.CodexSuggestions, s.CodexAutoReview, s.RedactRouteTo} {
+	for _, v := range []string{s.CodexTitles, s.CodexDescriptions, s.CodexPredictions, s.CodexSuggestions, s.CodexSmallModel, s.CodexAutoReview, s.RedactRouteTo} {
 		if strings.Contains(v, "/") && translateMissing(v) != "" {
 			s.PicksMissing = append(s.PicksMissing, v)
 		}
@@ -1490,6 +1490,14 @@ func revalidated(next http.Handler) http.Handler {
 		if !ok {
 			next.ServeHTTP(rw, r)
 			return
+		}
+		if r.URL.Path == "/" {
+			if r.URL.Query().Get("mode") == "panel" {
+				page = panelPage(page)
+			} else {
+				page = mainPage(page)
+			}
+			sum = sha256.Sum256(page)
 		}
 		rw.Header().Set("ETag", `"`+hex.EncodeToString(sum[:12])+`"`)
 		rw.Header().Set("Cache-Control", "no-cache")
@@ -2393,57 +2401,12 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			fail(rw, err)
 			return
 		}
-		in, cur, err := settingsapi.Apply(body, isWeb(w))
+		_, cur, err := settingsapi.Apply(body, isWeb(w))
 		if err != nil {
 			fail(rw, err)
 			return
 		}
-		if onFonts != nil && (!sameFont(in.UIFont, cur.UIFont) || !sameFont(in.CodeFont, cur.CodeFont) || in.FallbackFont != cur.FallbackFont) {
-			onFonts()
-		}
-		theSkydive.looked(in, cur)
-		if (in.Dock != cur.Dock || in.DockWindow != cur.DockWindow || in.DockNever != cur.DockNever) && onDock != nil {
-			onDock(in)
-		}
-		// the bird showing requests in flight, or not, from now
-		if in.TrayNoActivity != cur.TrayNoActivity && onTrayBusy != nil {
-			onTrayBusy()
-		}
-		// the cards the menu bar shows, any of them (TrayUsage is only the first),
-		// how often, with their logos or not (Claude's or Anthropic's), beside the bird or not, as
-		// Windows' icon or not, and
-		// with their Pace numbers or not, with magpie's totals' cost or not,
-		// which of each subscription's windows, and the language the tooltip
-		// is in (yi_time), and the currency its totals' cost is in
-		if (!slices.Equal(settings.Load().TrayUsages, cur.TrayUsages) || in.TrayUsageEvery != cur.TrayUsageEvery ||
-			in.TrayNoLogos != cur.TrayNoLogos || in.TrayAnthropicMark != cur.TrayAnthropicMark || in.TrayNoBird != cur.TrayNoBird || in.TrayNoNumber != cur.TrayNoNumber || in.TrayPace != cur.TrayPace ||
-			in.TrayNoCost != cur.TrayNoCost || !maps.EqualFunc(in.TrayWindows, cur.TrayWindows, slices.Equal) || in.Lang != cur.Lang || in.ChineseUnits != cur.ChineseUnits ||
-			in.TrayCostIn() != cur.TrayCostIn()) && onTrayUsage != nil {
-			onTrayUsage()
-		}
-		// an alert turned on or moved is looked at now, the Mac asked for its
-		// leave to notify as it is turned on (#368)
-		if ((in.UsageAlert != cur.UsageAlert || in.BalanceAlert != cur.BalanceAlert || in.ResetReminder != cur.ResetReminder || in.TurnDoneAlert != cur.TurnDoneAlert || in.MaskAlert != cur.MaskAlert) &&
-			(in.UsageAlert > 0 || in.BalanceAlert > 0 || in.ResetReminder > 0 || in.TurnDoneAlert > 0 || in.MaskAlert) || cur.CheckinAlertOff && !in.CheckinAlertOff) && onAlerts != nil {
-			onAlerts()
-		}
-		// the tray menu follows the page's language (#301)
-		if in.Lang != cur.Lang && onLang != nil {
-			onLang()
-		}
-		// an update check that failed, without the proxy set just now, is
-		// tried again through it, not in six hours (#294), and marked so
-		// before this answers: the page stops asking on the old error
-		if strings.TrimSpace(in.Proxy) != strings.TrimSpace(cur.Proxy) && updates.json().State == "error" && updates.beginAsked() {
-			go updates.run()
-		}
-		// another update channel: the feed is asked again on it, so the
-		// version row and the header's Update follow (a download from
-		// every version is dropped on Stable, run), unless automatic
-		// updates are off and nothing was found
-		if in.UpdateChannel != cur.UpdateChannel && (!in.NoAutoUpdate || updates.json().Latest != "") && updates.beginAsked() {
-			go updates.run()
-		}
+		settingsFollowed.saved(cur)
 		writeJSON(rw, settingsState())
 	})
 	// whether usage reads as used or left: the Usage page's toggle and
@@ -2455,15 +2418,13 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			return
 		}
 		s := settings.Load()
-		changed := s.QuotaLeft != in.On
+		was := s
 		s.QuotaLeft = in.On
 		if err := settings.Save(s); err != nil {
 			fail(rw, err)
 			return
 		}
-		if changed && onTrayUsage != nil {
-			onTrayUsage()
-		}
+		settingsFollowed.saved(was)
 		writeJSON(rw, settingsState())
 	})
 	// when allowances are read: whenever magpie needs them, or only when
@@ -2479,6 +2440,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			return
 		}
 		s := settings.Load()
+		was := s
 		if in.Reads != nil {
 			s.QuotaReads = *in.Reads
 		}
@@ -2489,7 +2451,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			fail(rw, err)
 			return
 		}
-		wakeQuotaEvery() // which holds the background refresh too
+		settingsFollowed.saved(was)
 		writeJSON(rw, settingsState())
 	})
 	// how often the allowances are read in the background, 0 for off
@@ -2503,12 +2465,13 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			return
 		}
 		s := settings.Load()
+		was := s
 		s.QuotaEvery = in.Every
 		if err := settings.Save(s); err != nil {
 			fail(rw, err)
 			return
 		}
-		wakeQuotaEvery()
+		settingsFollowed.saved(was)
 		writeJSON(rw, settingsState())
 	})
 	// whether magpie searches for a model whose provider searches by itself
@@ -3166,6 +3129,25 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			}
 		}
 		if err := provider.SetCodexSuggestionsModel(v); err != nil {
+			fail(rw, err)
+			return
+		}
+		writeJSON(rw, settingsState())
+	})
+	// the model standing in for Codex's small one where the conversation's
+	// providers lack it (#11705): "" for none, or a model's id
+	mux.HandleFunc("POST /api/settings/codex-small", func(rw http.ResponseWriter, r *http.Request) {
+		var in struct{ Model string }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			fail(rw, err)
+			return
+		}
+		v := strings.TrimSpace(in.Model)
+		if v != "" && !slices.ContainsFunc(provider.Served(), func(e provider.Entry) bool { return e.ID == v || e.Group != "" && provider.SameRef(e.ID, v) }) {
+			fail(rw, fmt.Errorf("no model %s to stand in for Codex's small model", v))
+			return
+		}
+		if err := provider.SetCodexSmallModel(v); err != nil {
 			fail(rw, err)
 			return
 		}
@@ -3860,6 +3842,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			return
 		}
 		s := settings.Load()
+		was := s
 		if in.Count != nil {
 			m, err := countClient(s.ClientAgents, in.Count.Client, in.Count.As)
 			if err != nil {
@@ -3905,9 +3888,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		}
 		// the menu bar leaves out what the Overview hides (trayShown): it
 		// follows a card hidden or shown again at once
-		if (in.CardsHidden != nil || in.WindowsHidden != nil) && onTrayUsage != nil {
-			onTrayUsage()
-		}
+		settingsFollowed.saved(was)
 		writeJSON(rw, settingsState())
 	})
 	mux.HandleFunc("POST /api/settings/login", func(rw http.ResponseWriter, r *http.Request) {
