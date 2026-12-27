@@ -2,7 +2,7 @@ name: Sync Fork
 
 on:
   schedule:
-    - cron: '17 2 * * *' # 每天北京时间 10:17 自动同步
+    - cron: '17 * * * *' # 每天北京时间 10:17 自动同步
   workflow_dispatch:     # 允许手动点按钮测试运行
 
 jobs:
