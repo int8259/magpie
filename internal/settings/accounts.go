@@ -24,6 +24,11 @@ func AccountDiscoveryOff() bool {
 		s, err := parse(b)
 		return s.NoAccountDiscovery, err
 	})
+	if os.IsNotExist(err) {
+		// A new install has no settings.json. As in Ref, read the
+		// shared default instead of building an owned Settings per agent.
+		return defaultsRef().NoAccountDiscovery
+	}
 	if err != nil {
 		s, _ := owned()
 		return s.NoAccountDiscovery
