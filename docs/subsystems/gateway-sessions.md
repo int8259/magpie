@@ -28,6 +28,13 @@ asked for two minutes or the app's page has gone away (`letGoStats`,
 kept for the life of the process, and the start's warm-up builds it, so an
 idle app held it too: ~90 MB of a 140 MB idle heap over 250k calls in 17k
 gateway sessions (`TestForgetGatewaySessionsLetsGo`, `TestIdleStatsLetGo`).
+It also goes three minutes after its last reader, whoever built it
+(`gatewayKept`, `TestIdleGatewayProjectionLetGo`): the hourly distilling and
+the Sessions page's list ask for no stats, so the stats' clock never ran. A
+search and a delete don't build it: they only need which sessions there are
+and when each was last used, and count that alone (`usage.GatewayLasts`, a
+name and a time a session, its full blocks counted once;
+`TestGatewayLastsAreTheProjections`, `TestSessionsSearchEveryAgent`).
 The warm-up builds it only while the Sessions or Usage built-in is on, the
 pages that show it (`warmSteps`, `pageShown`, `TestWarmUpOnlyForPagesShown`).
 It reads the Usage page's calls first and counts the stats after them, so the
@@ -525,9 +532,16 @@ session that reaches into several of them once for each (`coldSpans`,
 unpacked: the longest seen, 114,000 calls, takes 33 MB. Such sessions are
 unpacked one at a time in one shared buffer (`openedIn`, `giantRows`), by the
 builds and by the hashes that name finished days (`sourceDigest`), and the
-buffer goes with the last of them (`holdGiants`). Verification:
+buffer goes with the last of them (`holdGiants`). A build opens each once,
+before its first span is paired, and keeps it compressed (`giantParts`,
+`foldedGiant`), so no span is paired with the buffer held. A row is in the
+reach of two spans or three, and is kept once: rows and strings are folded in
+blocks, a block's rows turned first (`turnRows`: every row's first byte, then
+every row's second), each span opens the blocks its rows and their strings are
+in, and a block goes with the last span that reads it. Verification:
 `TestGiantsShareOneBuffer`, `TestGiantsAreHashedInOneBuffer`,
-`TestGiantDigestUsesTheSharedBuffer`, `TestFirstBuildOpensGiantsInOneBuffer`.
+`TestGiantDigestUsesTheSharedBuffer`, `TestFirstBuildOpensGiantsInOneBuffer`,
+`TestGiantPartsAreWhatWithinGives`.
 
 Claude Code's sessions are read from every folder it is run in
 (`appdir.ClaudeHomes`, `sessions.ClaudeDirs`): `$CLAUDE_CONFIG_DIR` or
@@ -603,6 +617,15 @@ store that can't be read leaves the last names standing (unknown, not
 untitled), one gone takes its names with it, and one without
 `agent_session_records` yet names none. Another path never inherits a
 store's names.
+
+Reading any SQLite store costs memory that SQLite's allocator (modernc's)
+keeps once the store is closed, up to the most it ever held: only its
+`Trim` hands the empty regions back, and nothing in the library calls it.
+[`giveback.go`](../../internal/sqlitedb/giveback.go) does, 30 seconds after
+a store was opened and then after 30, 60, 120 and 240 more, for a read that
+was still going, and not again until the next store is opened. A store open
+for longer than that asks for it (`GiveBack`) once it is closed: the search
+index does.
 
 The read is behind the same session consent as the CLIs: each lookup
 asks `Reads` for Claude Code, Codex and agy now, the store is read for
@@ -1566,8 +1589,10 @@ sessions of an agent whose files are read (`HasTranscript`) are read from their
 own file (`SearchSession`), first through a byte prefilter (`mayHold`: the
 query's longest word, in pieces between what a URL may escape (`rawWords`:
 `api.example.com/v1` is `api.example.com` and `v1`), ASCII case folded
-without a copy, in 1 MiB chunks;
-skipped for zstd files, for queries JSON may escape, and for a session whose
+without a copy, in 1 MiB chunks. A word is looked for by its two bytes that
+session files hold least of (`foldCommon`), at 32 places a step (`fold.go`): by
+its first letter, every "t" of a file stopped the search for "test". The
+prefilter is skipped for zstd files, for queries JSON may escape, and for a session whose
 path isn't the file its conversation is in, `linesFile`: an OpenCode session's
 info file or database, a Cursor chat's SQLite store, whose newest pages sit in
 its `-wal`; `search_db_test.go`), then decoded only to
@@ -1584,7 +1609,8 @@ ASCII is not found where a URL holds it escaped: the prefilter looks for
 it as typed. The match shown runs from the first word to the last
 when they are within 80 runes, else is the first word. Of a Claude or Codex file
 only the lines holding every word of the query are decoded (`readTranscriptOf`,
-a part being one line's); Pi's tree is read whole. Without that, one 1.3 GB
+a part being one line's; `lineHolding` asks for the word of the rarest bytes
+first); Pi's tree is read whole. Without that, one 1.3 GB
 Claude session took the whole 8 seconds; with it, all 58 of the owner's (3 GB)
 are searched in 3–7 s on a loaded machine. Gateway sessions, and the native sessions of an agent whose files aren't
 read (then `unread: true`), are searched in their recorded transcript
@@ -1602,7 +1628,8 @@ Implementation: [`internal/sessions/search.go`](../../internal/sessions/search.g
 `searchSessions` in [`internal/gui/sessions_manage.go`](../../internal/gui/sessions_manage.go),
 [`internal/gui/assets/plugins/sessions/client.js`](../../internal/gui/assets/plugins/sessions/client.js).
 Verification: `TestSearchSession*` (`TestSearchSessionReadsOnlyLinesWithTheWords`
-for the line filter), `TestContainsFold`, `TestMayHoldSkipsAFileWithoutTheWords`,
+for the line filter), `TestFoldWord*`, `TestFoldWordsAreLookedForByTheirRarestBytes`,
+`TestFoldCommonHasEveryASCIIByteOnce`, `TestMayHoldSkipsAFileWithoutTheWords`,
 `TestGatewayTitleAndSearch`, `TestSessionsSearch*`; browser
 `sessions-search.test.cjs`.
 
@@ -1678,7 +1705,12 @@ session gone or rewritten is dropped. A search waits for that at most 2 s
 `indexed` of `total`; while the first listing of the sessions is still
 running (about 50 s over a 29 GB Claude Code and 60 GB Codex history with
 a cold `sessions.json`) it says `listing` instead, so neither the page nor
-the MCP server reads an empty first answer as "no session says it". Words are letter-or-digit runs matched by their start
+the MCP server reads an empty first answer as "no session says it". Three
+minutes after the last search (`saidIdle`) the index is closed, its list of
+the sessions goes with it, and what SQLite had mapped is given back
+(`sqlitedb.GiveBack`). The next search opens it, and waits for the sessions
+to be listed again however long that takes (`relisted`), since without them it
+would find nothing. Words are letter-or-digit runs matched by their start
 (`auth` finds `authentication`); Chinese, Japanese and Korean go as each
 two characters side by side (`saidWords`, `saidTerms`). The index only says
 which sessions are worth reading: those are read newest first
@@ -1754,6 +1786,8 @@ Verification: `TestSearchSaid*` (`TestSearchSaidReadsAGrownFileFromWhereItEnded`
 `TestSearchSaidLeavesOutAgentsNotRead`, `TestSearchSaidLeavesOutNotBeforeTheLimit`),
 `TestSaidRouteLeavesOutNotBeforeTheLimit`, `TestSaidWords`, `TestSaidTerms`,
 `TestSearchFindsWordsInsideURLEscapes`, `TestSaidIndexTakesTheOldOneAway`,
+`TestSaidIndexClosesIdle`, `TestSaidIndexStaysOpenWhileRead`,
+`TestSearchSaidWaitsForTheListAfterIdle`,
 `TestTranscriptAtStartsBeforeTheHit`, `TestSessionsMCP*`
 (`TestSessionsMCPFindsWhatCodexSaidAndRan`, a Codex rollout with Windows'
 line ends), `TestReadFind*`, `TestAgentOf`, `TestSaidTextAtTheMost`,

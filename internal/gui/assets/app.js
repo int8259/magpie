@@ -122,6 +122,12 @@ if (window.bootPrefs) setLocale(window.bootPrefs.lang);
 
 let state = { agents: [], profiles: [], catalog: "", settings: {} };
 let prefs = null; // the settings page: theme, lang, version, dir, gateway
+// the settings renderSettings last drew its rows from. A switch on a card
+// (check-in, auto-use resets, used or left) sets prefs alone, so a sheet
+// that borrows those rows asks rowsStale, not !prefs: ChatGPT's warm-up
+// showed two names with no switch beside them (yijinyexingkk on X)
+let rowsOf;
+const rowsStale = () => !prefs || rowsOf !== prefs;
 let providers = null; // { providers, presets, gateway }
 let view = "agents";
 let backTo = null, jumpNext = false; // Back (jumpFrom)
@@ -1724,11 +1730,11 @@ function expandLink(a) {
     // every row it may hold is there to measure (agentrows.js, #6373)
     const rows = want && !window.agentRows;
     // sheet measures once: its settings are read first (#5360, chiperman)
-    if ((own && !prefs) || rows) {
+    if ((own && rowsStale()) || rows) {
       const label = [...b.childNodes];
       b.disabled = true;
       saving(b, t("Loading…"));
-      try { await agentRowsIn(own && !prefs); }
+      try { await agentRowsIn(own && rowsStale()); }
       catch (e) { if (request === agentExpandRequest && b.isConnected) statusErr(e); return; }
       finally { b.disabled = false; doneSaving(b); b.replaceChildren(...label); }
       if (request !== agentExpandRequest || !b.isConnected || view !== "agents") return;
@@ -2531,7 +2537,7 @@ function connectPanel(a, { fields, fieldBtn }) {
     ompAdvisorIn(list, a);
     kv(t("Settings"), list);
     agentCompactIn(list, own, a);
-    if (!prefs) {
+    if (rowsStale()) {
       list.hidden = true;
       loadSettings().then(() => { list.hidden = false; }, statusErr);
     }
@@ -4032,6 +4038,12 @@ function openRowMenu(anchor, acts, at) {
     // a plugin's item (magpie.actions) is named in its own words
     b.append(svg(o.icon, 13, 1.5), el("span", "rm-name", o.literal ? o.name : t(o.name)));
     if (o.key) b.append(el("span", "rm-key", o.key));
+    // a choice that is on or off, ticked while it is on
+    if (o.ticked != null) {
+      b.setAttribute("role", "menuitemcheckbox");
+      b.setAttribute("aria-checked", o.ticked);
+      if (o.ticked) b.append(svg(CHECK, 12, 1.9));
+    }
     if (o.tip) b.title = o.tip;
     // a name of its own may end in an ellipsis: whole in its title
     else if (o.literal) b.title = o.name;
@@ -7663,7 +7675,8 @@ async function uninstallMagpie(btn) {
 // openKeysPage(url, then) opens a page where an API key is made, a preset's,
 // a custom provider's or a plugin's, only once the user has seen where it
 // goes: keyspage.js's dialog, imported on the first click so it weighs
-// nothing on the core. Resolves to whether it was opened.
+// nothing on the core. magpie's own /go link opens unasked. Resolves to
+// whether it was opened.
 const openKeysPage = (url, then) => import("./keyspage.js").then(() => keysPageOpen(url, then), statusErr);
 // keyLink is the "Get a key ↗" button opening url (or what url() gives at
 // the click) through openKeysPage
@@ -18660,12 +18673,12 @@ function ledProv(l, s, id) {
   return l.provider || (id?.[0] > "\0" && ps[0] && ps.every((p) => costInYuan(p) == costInYuan(ps[0])) ? ps[0] : "");
 }
 
-// an axis's top with four steps under it: round numbers, the top at least the largest value
-function ledAxis(max) {
-  if (!(max > 0)) return 4;
-  const e = 10 ** Math.floor(Math.log10(max / 4));
-  for (const m of [1, 2, 2.5, 5, 10]) if (m * e * 4 >= max) return m * e * 4;
-  return 10 * e * 4;
+// an axis's step and how many hold the largest value: 1, 2 or 5 a power of
+// ten, three to six of them, so the top is the next step up and not twice
+// the chart (Threo9_ on X); whole where a value is, as its label is
+function ledAxis(max, part) {
+  const e = 10 ** Math.floor(Math.log10(max / 3)), s = e * (max > 12 * e ? 5 : max > 6 * e ? 2 : 1), step = part ? s : Math.ceil(s);
+  return [step, Math.ceil(max / step - 1e-9)];
 }
 
 // what a chart tells apart, most first, and the colour of each: those of the
@@ -18727,19 +18740,23 @@ function drawLedColumns(box, l, split, metric, compact, chooseDay, focusDay) {
   // wrote, and each one told apart is a mark at its own speed on it (#860);
   // so is a first token's wait
   const speed = ledMean(metric);
-  const max = Math.max(0, ...totals, ...(speed ? pts.flatMap((p) => Object.values(p.by?.[split] || {}).map((x) => ledPart(metric, x))) : []));
+  // its lines (box.drawn) each start at zero, not on the one before, so the
+  // axis holds the highest of them, not their sum, which left the upper
+  // half of the plot empty (Threo9_ on X)
+  const parts = (p, i) => { const v = top.map((c) => ledPart(metric, p.by?.[split]?.[c.id] || {})); return [...v, totals[i] - v.reduce((a, x) => a + x, 0)]; };
+  const max = Math.max(0, ...(box.drawn && !speed ? pts.flatMap(parts) : totals), ...(speed ? pts.flatMap((p) => Object.values(p.by?.[split] || {}).map((x) => ledPart(metric, x))) : []));
   if (!(max > 0)) {
     plot.append(el("div", "none", t(metric === "cost" ? "No known price for these requests" : speed ? "No streamed replies timed in this period" : metric === "traffic" ? "No traffic counted in this period" : "Nothing in this period")));
     return;
   }
-  const topV = ledAxis(max);
+  const [step, steps] = ledAxis(max, metric === "cost"), topV = step * steps;
   const selectable = l.bucket === "day" && !!box.chooseDay;
   const g = sv("svg", { viewBox: `0 0 ${W} ${H}`, role: selectable ? "group" : "img", "aria-label": t("Usage trend") });
   // the side's labels, measured: the plot starts where the widest ends
   plot.append(g);
-  const labs = [0, 1, 2, 3, 4].map((i) => {
+  const labs = Array.from({ length: steps + 1 }, (_, i) => {
     const lab = sv("text", { "text-anchor": "end", class: "axis" });
-    lab.textContent = ledFormat(metric, topV * (1 - i / 4), l.provider);
+    lab.textContent = ledFormat(metric, step * (steps - i), l.provider);
     g.append(lab);
     return lab;
   });
@@ -18748,7 +18765,7 @@ function drawLedColumns(box, l, split, metric, compact, chooseDay, focusDay) {
   const pw = W - M.l - M.r, ph = H - M.t - M.b, slot = pw / n, bw = Math.max(2, Math.min(compact ? 14 : 30, slot * 0.68));
   const Y = (v) => M.t + ph - (ph * v) / topV;
   labs.forEach((lab, i) => {
-    const y = M.t + (ph * i) / 4;
+    const y = M.t + (ph * i) / steps;
     lab.setAttribute("x", M.l - 6);
     lab.setAttribute("y", y + 3.5);
     g.insertBefore(sv("line", { x1: M.l, x2: W - M.r, y1: y, y2: y, class: "grid" }), lab);
@@ -19444,7 +19461,7 @@ function provPrefsField(agent, opened) {
     slot.hidden = true;
     return slot;
   });
-  if (prefs) mountProvPrefs(slots, agent), opened?.();
+  if (!rowsStale()) mountProvPrefs(slots, agent), opened?.();
   else loadSettings().then(() => slots[0].isConnected && (mountProvPrefs(slots, agent), opened?.()), () => {});
   return slots.flatMap((x) => x.fieldRow);
 }
@@ -19629,7 +19646,7 @@ async function setShow() {
 }
 function renderSettings() {
   setPreload(); queueMicrotask(setShow);
-  const s = prefs;
+  const s = rowsOf = prefs;
   const keep = prefsKeep(s);
   prefsBase = keep;
   renderFonts(s);

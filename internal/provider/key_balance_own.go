@@ -462,8 +462,10 @@ func (p Provider) TakesOwnBalance() bool {
 	if hasBalanceSource(p) || clineKeyCard(p) || openCodeZen(p) {
 		return false
 	}
-	_, plan := planQuotaSourceOf(p)
-	return !plan
+	src, plan := planQuotaSourceOf(p)
+	// Fireworks' pay-as-you-go keys share a Nexus plan's host, and a
+	// balance typed for one is shown rather than its wallet
+	return !plan || src.url == fireworksAPI
 }
 
 // ownBalanceCard is the card of key (one of p's) with a balance typed by

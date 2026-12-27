@@ -476,7 +476,10 @@ Declaring:
   (`desktop_perms.json`): `default` (sandboxed `appdata/`), `app` (adds
   project `FilesDir`, `shell`, `globalShortcut`), and `full` (Full Computer
   Access with explicit red-warning confirmation for arbitrary `fs`,
-  `childProcess`, `pty`). Only the viewer sets the tier, in the shell's
+  `childProcess`, `pty`). Below `full`, `ResolveDesktopPath` refuses a path
+  on another computer than the page's own folders are on by its name, before
+  it follows a link in it: on Windows that alone signs the user in there
+  ([uncpath](../../internal/uncpath/uncpath.go)). Only the viewer sets the tier, in the shell's
   question or its Permissions panel: it goes as the request's own `tier`
   field, sent alone. What the page asks for goes as `module`/`method`/`args`,
   which the shell relays with its token and the gateway never lets change the
@@ -1801,7 +1804,9 @@ usemagpie.ai, so its visitors use it together
   have been writing, through versions that drop `db` too. The share
   remembers that it held data (`Share.Data`).
 - While shared, the data lives on the site: visitors read and write it
-  there, under the page's rules. Visitors sign in on the link's page
+  there, under the page's rules. Rules the site can't read are refused
+  at publish (400), and a share kept with some is its owner's alone
+  (`CLOSED` in livedb.js), never open. Visitors sign in on the link's page
   (level `interact`); one not signed in views (`view`). A visitor who
   gives only a name is a guest (`guest: true`), known by the key their
   browser keeps. One who signs in by an emailed code is not
@@ -2145,7 +2150,10 @@ so in one line, there only.
     the program is found and its arguments quoted by `proc`, so one put beside
     magpie.exe or in its current folder isn't run),
     argv/env-only native OS notifications, native file dialogs (`desktop.dialog`:
-    `showOpenDialog`/`showSaveDialog`, App tier) and clipboard (`desktop.clipboard`:
+    `showOpenDialog`/`showSaveDialog`, App tier; a `defaultPath` that would
+    have the dialog go to another computer as it opens is left out on Windows,
+    `winDialogPath`, and read as a file's name in the home folder on Linux,
+    `linuxDialogPath`) and clipboard (`desktop.clipboard`:
     `writeText` Default tier, `readText`/`clear`/`readImage` App tier; below
     Full the shell lets a page write only on the viewer's click, and read only
     on one and with paste's grant, `desktopClipboard` in `shell.js`),

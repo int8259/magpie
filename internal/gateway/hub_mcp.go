@@ -692,7 +692,7 @@ func (s *Server) hubMCP(w http.ResponseWriter, r *http.Request) {
 		}
 		r = r.WithContext(WithRouter(r.Context(), via...))
 	}
-	r = r.WithContext(WithHubVisitor(r.Context(), hubVisitor(r)))
+	r = withToolSkills(r.WithContext(WithHubVisitor(r.Context(), hubVisitor(r))))
 	r = r.WithContext(s.withHubOwn(r.Context(), r))
 	serveMCP(w, r, "magpie's MCP hub", "magpie", hubBody, func(r *http.Request, m mcpMessage) (any, map[string]any) {
 		return s.hubMCPCall(r, agent, m)
@@ -1221,7 +1221,7 @@ func (s *Server) hubMCPCall(r *http.Request, agent string, m mcpMessage) (any, m
 			}
 		}
 		if hubCodeOn(len(ts)) {
-			list = append(list, hubCodeSpec(where, onDemand, hubSkillsOf(agent), hubCodeBudget(ts)))
+			list = append(list, hubCodeSpec(where, onDemand, hubSkillsGiven(r, agent), hubSaveWhy(r) == "", hubCodeBudget(ts)))
 		}
 		if give, _ := hubSkillsFor(r); give && len(hubSkillsOfAgent(agent)) > 0 {
 			list = append(list, hubSkillSpec(where))
