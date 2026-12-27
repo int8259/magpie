@@ -5869,6 +5869,10 @@ a prompt, and Codex's own `video_read` is still relayed as it was sent.
   Full Computer Access its desktop calls open no path on any other computer
   than its own folders' (`Elsewhere`, see
   [artifacts](artifacts.md)). A new tool that takes a path asks it too.
+  So does what reads the folder a request's own words name, which a text
+  the user pasted can hold: the Claude run's folder (`clientWorkDir`),
+  whether it is a git repository (`provider.GitOnDisk`) and OpenCode's
+  project (`OpenCodeProject`). Refused, it is a folder not known here.
 - **The file read is the file checked:** it is opened once, judged through
   that descriptor, and decoded by a name for what was opened, not by its
   path (`source.pin`): `/.vol/<device>/<inode>` on macOS, or a private copy
@@ -6290,6 +6294,10 @@ provider's Model settings, Makes › Video model; kept in sight), with
 a Providers › link to that page. The
 row is drawn by `videogen.js`, imported when Settings draws Image
 generation, so it weighs nothing on the core.
+Off (amuwall on X: only Image generation had it) is `"off"` there:
+`videomaker` gives none, `generate_video` and a `/v1/videos` that names no
+model say video generation is off, images go on, and a `/v1/videos` that
+names a model is still made (`TestVideoGenOff`).
 `TestVideoGenPicksAMarkedModel`, `TestVideoGenCheckedAndKept`,
 `TestVideoGenModelsListed`, `video-gen-pick.test.cjs`.
 

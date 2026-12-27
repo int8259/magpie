@@ -1,36 +1,48 @@
 // The catalog of what can be added as a provider: Partners, Subscriptions,
 // From plugins, Vendors, Relays and the rest, each a section of tiles. It is
-// drawn in two places: the add sheet, which Add provider opens over the
-// Providers page, and under the page's own list (#pvBelow), where scrolling
-// on past the last provider reaches it (yetone: 直接往下滑动就能够看到的，
-// 而不是必须要点击一下右上角的添加供应商). app.js imports this with the
-// editor's scripts (advMod) and waits for it before the page first draws, so
-// neither place ever shows late, and it weighs nothing on the core.
+// drawn in two places: under the Providers page's own list (#pvBelow), where
+// scrolling on past the last provider reaches it (yetone: 直接往下滑动就能够
+// 看到的，而不是必须要点击一下右上角的添加供应商) and Add provider glides to
+// (toCatalog, at the end), and in the add sheet, over the page: with no
+// provider yet, and from the pages that bring the reader here to add one.
+// app.js imports this with the editor's scripts (advMod) and waits for it
+// before the page first draws, so neither place ever shows late, and it
+// weighs nothing on the core.
 
 // What each place has done with the partners: the ones counted as shown, and
-// whether their light has run. The sheet's are an opening's; the list's
+// when their light started. The sheet's are an opening's; the list's
 // count is a visit's to the page, and its light a run's of the app, as the
 // page is opened far more often than the sheet.
-let sheetAt = { counted: new Set(), shone: false };
-const belowAt = { below: true, counted: new Set(), shone: false };
+let sheetAt = { counted: new Set(), shone: 0 };
+const belowAt = { below: true, counted: new Set(), shone: 0 };
 
 // shinePartners: a hairline of light runs once round the Partners heading
 // and, at the same time, round its tiles, when the sheet opens, as the
 // reader reaches it (the owner picked it, of three; 标题跟这一块要一起播放).
-// Once an opening: a search or a reload drawing it again doesn't.
+// Once an opening: a search ends it, and a reload that draws the catalog
+// again under way (the page's answers coming in as the sheet opens from
+// Agents) carries it on from where it was.
+const LIGHT = 1800; // .lit's in app.css
 function shinePartners(k, grid, at) {
-  if (at.shone || calm()) return;
+  const gone = at.shone && Math.max(1, performance.now() - at.shone);
+  if (gone > LIGHT || calm()) return;
   for (const x of [k, grid]) {
     x.classList.add("shine");
     x.append(el("i", "glow"), el("i", "ring"));
+    if (!gone) continue;
+    for (const i of x.querySelectorAll(":scope > i")) i.style.animationDelay = -gone + "ms";
+    x.classList.add("lit");
   }
+  if (gone) return;
   const seen = new IntersectionObserver(([en]) => {
     // a redraw's new heading takes over from this one
     if (!k.isConnected) return seen.disconnect();
     if (!en.isIntersecting) return;
+    // passing by in a glide: seen once it lands, the page at rest
+    if (gliding) return void gliding.push(() => { seen.unobserve(k); seen.observe(k); });
     seen.disconnect();
     if (at.shone) return;
-    at.shone = true;
+    at.shone = performance.now();
     k.classList.add("lit");
     grid.classList.add("lit");
   }, { root: $("#view-providers"), threshold: 1 });
@@ -188,6 +200,7 @@ new MutationObserver(() => { if ($("#view-providers").hidden) belowAt.counted.cl
 window.drawCatalog = function (tiles, query, at = sheetAt) {
   tiles.replaceChildren();
   const f = query.trim().toLowerCase();
+  if (f && at.shone) at.shone = -Infinity; // a search ends the light
   // the note is found in the words it is shown in, too (远程 for Remote magpie)
   const hit = (pr) => !f || pr.name.toLowerCase().includes(f) || pr.id.includes(f) || hostOf(pr.chat || pr.responses || pr.anthropic).includes(f) || (pr.note || "").toLowerCase().includes(f) || (pr.note ? t(pr.note).toLowerCase().includes(f) : false);
   // a section: its name, what it is in a word, and its rows, three to a line
@@ -334,7 +347,7 @@ window.drawBelow = function () {
   const box = $("#pvBelow"), active = document.activeElement;
   // drawn again, it gives the focus back to the tile that had it
   const pick = box.contains(active) && active.closest("[data-pick]")?.dataset.pick;
-  if (!adding) sheetAt = { counted: new Set(), shone: false };
+  if (!adding) sheetAt = { counted: new Set(), shone: 0 };
   belowQuery = pvQuery;
   inSight.disconnect();
   box.replaceChildren();
@@ -350,3 +363,81 @@ window.drawBelow = function () {
 };
 // findBelow: the page's search changed (findProviders)
 window.findBelow = () => { if (belowQuery !== pvQuery) drawBelow(); };
+
+// toCatalog: Add provider glides the page down to the catalog under the list
+// (yetone: 点击这个按钮应该是特别丝滑地滚动到下面。动画要特别令人舒适), its
+// head under the page's held one, or as far as the page goes. It is whether
+// the catalog is there to go to; where it isn't, the sheet opens. A search
+// that finds providers and nothing to add is put away first; one that finds
+// neither is the sheet's, which offers the words as a custom provider.
+//
+// The glide crosses a list of any length, two thousand pixels of rows for
+// seventeen providers, so it isn't the short moves' curve: over 700ms the
+// app's strong ease-in-out is nearly still, then goes by at 230px a frame,
+// where rows are only flicker. This is the minimum-jerk curve, how a hand
+// moves to a place: speed and acceleration start and end at nothing, and the
+// fastest frame is under half of that. Time is bent (t^.8) so that it answers
+// the press by the second frame and spends longer settling. It takes longer
+// the further it goes, 360 to 900ms. A frame that comes late is a pause, not
+// a leap. A wheel, a touch, a press or a scroll key on the way takes over.
+// Reduced motion goes there at once.
+let gliding = null; // what waits for the glide on its way to land
+const ease = (x) => { const t = x ** .8; return t ** 3 * (10 - 15 * t + 6 * t * t); };
+window.toCatalog = function (e) {
+  const view = $("#view-providers"), box = $("#pvBelow");
+  // pressed again on the way: it goes on, the page's to scroll still (a
+  // click ends that, and the glide was put back frame by frame)
+  if (gliding) return scrollOnPurpose(e, 2500), true;
+  if (box.hidden && pvQuery && $("#pvNone").hidden) {
+    $("#pvQ").value = pvQuery = "";
+    findProviders();
+  }
+  if (box.hidden || !scrollOnPurpose(e, 2500)) return false;
+  // where the page's scroll puts the head, asked again at every frame: a
+  // row above it may grow on the way (a balance come in)
+  const place = () => {
+    const head = box.firstElementChild, room = parseFloat(getComputedStyle(head).scrollMarginTop) || 0;
+    const at = view.scrollTop + head.getBoundingClientRect().top - view.getBoundingClientRect().top - view.clientTop - room;
+    return Math.max(0, Math.min(at, contentEnd(view) - view.clientHeight));
+  };
+  const way = place() - view.scrollTop, ms = Math.max(360, Math.min(900, 320 + Math.abs(way) * .2));
+  const stop = new AbortController(), wait = gliding = [];
+  const over = (landed) => {
+    stop.abort();
+    gliding = null;
+    if (landed) {
+      arrived(view);
+      // the next Tab is the catalog's first
+      if (!box.hidden && $("#modal").hidden && !view.hidden) box.focus(NO_SCROLL);
+    }
+    for (const f of wait) f();
+  };
+  if (calm() || Math.abs(way) < 2) {
+    if (Math.abs(way) >= 2) view.scrollTop = place();
+    over(true);
+    return true;
+  }
+  const on = { capture: true, passive: true, signal: stop.signal };
+  // a double click's second press is still the button's
+  for (const k of ["wheel", "touchstart", "pointerdown"]) addEventListener(k, (x) => { if (!x.target.closest?.("#addProvider")) over(false); }, on);
+  addEventListener("keydown", (k) => { if (SCROLL_KEYS.has(k.key)) over(false); }, on);
+  // each frame takes its share of what is left on screen, so a page that
+  // grew under way is glided over too
+  let was = 0, first = 0, spent = 0, left = 1;
+  const step = (now) => {
+    if (stop.signal.aborted) return;
+    // the page left, or the list drawn with no catalog under it
+    if (view.hidden || box.hidden) return over(false);
+    first ||= now;
+    spent += was ? Math.min(now - was, 48) : 0;
+    was = now;
+    const p = now - first > 2000 ? 1 : Math.min(1, spent / ms);
+    const to = place(), rest = 1 - ease(p);
+    view.scrollTop = Math.round(to - (to - view.scrollTop) * rest / left);
+    left = rest;
+    if (p < 1) requestAnimationFrame(step);
+    else over(true);
+  };
+  requestAnimationFrame(step);
+  return true;
+};

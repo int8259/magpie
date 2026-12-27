@@ -167,10 +167,16 @@ const isFavorite = (o) => modelFavorites.has(favoriteKey(o)) || modelFavorites.h
 // the object read before. The Sessions tab's ~8 MB list was read, parsed and
 // compared every 15 s over a long history.
 const sameReads = new Map();
-const readsSame = (path) => /^sessions(\?|$)|^sessions\/stats\?/.test(path);
+const readsSame = (path) => /^sessions(\?|$)|^sessions\/(stats|manage)\?(?!.*&offset=)|^usage\/quotas\/history\?|^plugins\/(github|listings)/.test(path);
+// plugins.js asks for its lists as they stand, then waits for newer: one
+// answer; and of the sessions one agent's list alone is kept, the last read
+const readKey = (path) => path.replace(/\?(wait|again)=1?$|^(sessions\/manage).*/, "$2");
 // each such answer's tag: two answers with tags are the same only when they
 // are one object, so the Sessions tab needn't compare ~8 MB to know
 const readTags = new WeakMap();
+// two answers are the same: with the tags api read them under, only when
+// they are one object, else by what they say
+const sameRead = (a, b) => a === b || !(readTags.has(a) && readTags.has(b)) && JSON.stringify(a) === JSON.stringify(b);
 
 // reasonWords is why the malware advisories couldn't be read, a part each
 // source (plugin.AdvisoryReason): "npm: no answer · GitHub: connection
@@ -194,7 +200,7 @@ async function api(path, body, heads, signal) {
   // query string, which encodeURIComponent would turn into a 404.
   path = path.replace(/#/g, "%23");
   const same = body === undefined && readsSame(path);
-  const had = same ? sameReads.get(path) : undefined;
+  const had = same ? sameReads.get(readKey(path)) : undefined;
   const res = await fetch("api/" + path, {
     method: body === undefined ? "GET" : "POST",
     headers: had ? { "Content-Type": "application/json", "X-Magpie-Had": had.tag } : { "Content-Type": "application/json" },
@@ -292,7 +298,7 @@ async function api(path, body, heads, signal) {
   if (Array.isArray(was) && Array.isArray(data?.[delta])) data[delta] = data[delta].flatMap((r) => Array.isArray(r) ? was.slice(r[0], r[0] + r[1]) : [r]);
   const tag = same && res.headers.get("X-Magpie-Tag");
   if (tag) {
-    sameReads.set(path, { tag, data });
+    sameReads.set(readKey(path), { tag, data });
     if (data && typeof data === "object") readTags.set(data, tag);
   }
   return data;
@@ -2154,7 +2160,7 @@ async function addProviderFromAgents() {
   // in, the button drew a list of nothing and threw; read, an empty list
   // opens the sheet itself
   if (!providers) { try { await loadProviders(); } catch { return; } }
-  if (!adding) $("#addProvider")?.click();
+  if (!adding) openAddSheet();
 }
 
 // a switch line in Claude Desktop's row: #1272's largest windows, #5671's
@@ -3050,8 +3056,6 @@ const ALT = MAC ? "⌥" : "Alt+";
 const SHIFT = MAC ? "⇧" : "Shift+";
 // the arrows of a row menu's Move up and Move down (agents, routing groups)
 const MOVE_UP = "M8 12.5v-9M4 7.25l4-3.75 4 3.75", MOVE_DOWN = "M8 3.5v9M4 8.75l4 3.75 4-3.75";
-// Move to Top and Move to Bottom: the arrow to a bar (a provider row's menu)
-const MOVE_TOP = "M8 13v-7.5M4.5 9l3.5-3.5 3.5 3.5M3.5 2.75h9", MOVE_BOTTOM = "M8 3v7.5M4.5 7l3.5 3.5 3.5-3.5M3.5 13.25h9";
 const EYE_OFF = "M6.6 3.7A6.9 6.9 0 0 1 8 3.5c3.75 0 6.25 4.5 6.25 4.5a11 11 0 0 1-1.5 2M4.4 4.4C2.7 5.55 1.75 8 1.75 8S4.25 12.5 8 12.5c1.2 0 2.25-.45 3.1-1.05M6.75 6.75a1.75 1.75 0 0 0 2.5 2.5M2 2l12 12";
 const EYE = "M1.75 8S4.25 3.5 8 3.5 14.25 8 14.25 8 11.75 12.5 8 12.5 1.75 8 1.75 8ZM8 9.75a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5Z";
 
@@ -6313,7 +6317,7 @@ async function loadProvidersNow() {
     renderSideGw(providers.gateway);
     if (typeof editing === "string" && !providers.providers.some((p) => p.id === editing)) editing = null;
     if (providersPage(view)) magpie.call(view, "render", null);
-    else renderProviders();
+    else drawProviders();
   }
   // the skeletons only while there is nothing yet: a reload keeps what is
   // drawn, and where the reader is in it, until the new one is in
@@ -6338,9 +6342,7 @@ async function loadProvidersNow() {
   if (providersPage(view)) {
     magpie.call(view, "render", was);
     backAfterLoad($("#view-" + view));
-  // under Routing: drawn when opened (#4652)
-  } else if (rtView(view)) { providersBehind = true; markNewPartners(); }
-  else renderProviders();
+  } else drawProviders();
   renderArchive();
   providersWhileFetching();
   if (view === "providers") loadUpstream();
@@ -6467,6 +6469,15 @@ $("#foldOff").onclick = () => {
 // One row per provider: logo, name, the agents pointed at it, key status.
 // Everything else lives in the editor, a dialog over the page.
 let providersBehind = false;
+// drawProviders draws the list as it was read, or, under another page,
+// leaves it for when Providers is opened (#4652, show), its code loaded so
+// that it is drawn at the click
+function drawProviders() {
+  if (view === "providers") return renderProviders();
+  providersBehind = true;
+  advMod();
+  markNewPartners();
+}
 // the readers of a pasted curl command or environment lines (pasteread.js)
 const pasteLoad = () => import("./pasteread.js").catch(() => {});
 // a vendor's setup pasted into a search box opens a custom provider
@@ -9805,7 +9816,7 @@ function drawEditor(p, presetID) {
     if (a.agent === "codex") {
       const box = el("div", "codex-client"), draw = () => box.replaceChildren(codexMenuBtn(CODEX_CLIENTS, "Codex client", "codexClient", "client"));
       draw();
-      if (!prefs) loadSettings().then(draw, () => {});
+      if (!prefs) loadPrefs().then(draw, () => {});
       advIn.append(...field(t("Codex client"), box, t("Which Codex requests to your ChatGPT accounts say they come from: the CLI or the desktop app")));
     }
     advImport("Display name", import("./dispname.js"), (at) => dispName(p, draft, at));
@@ -14223,9 +14234,7 @@ function capMark(track, w, cap) {
   track.classList.add("capped");
   track.append(mk);
 }
-// a number typed in a pill: Enter or blur saves, Escape keeps. A cap is
-// 0.1–99.9, one decimal place at most, "," taken for "."
-const capOf = (v) => /^(\d+(\.\d)?|\.\d)$/.test(v = v.replace(/[\s%]/g, "").replace(",", ".")) && v >= 0.1 && v <= 99.9 ? +v : null;
+// a number typed in a pill: Enter or blur saves, Escape keeps
 function pillNumber(at, val, ph, cls, label, parse, bad, own, set) {
   const i = input(val, ph, "text");
   i.className = "rename-in " + cls;
@@ -15629,9 +15638,9 @@ function atAddress(urls, origin) {
   return out;
 }
 
-// Plan A: Add provider sits at #pvHead's top-right and swaps the Providers
-// view in place so only one search box is ever shown; Back to added returns
-// to the added list at the scroll position the reader left it at.
+// The add sheet swaps the Providers view in place so only one search box is
+// ever shown; Back to added returns to the added list at the scroll position
+// the reader left it at.
 let pvListScroll = 0;
 function openAddSheet() {
   const view = $("#view-providers"), sheet = $("#addSheet");
@@ -15652,7 +15661,9 @@ function openAddSheet() {
   const q = presetQuery ? sheet.querySelector(".find") : null;
   if (q) { q.focus(NO_SCROLL); q.select(); } else view.focus(NO_SCROLL);
 }
-$("#addProvider").onclick = openAddSheet;
+// the button glides to the catalog under the list (addcatalog.js); the sheet
+// is for where none is there, and for the pages that bring the reader here
+$("#addProvider").onclick = (e) => self.toCatalog?.(e) || openAddSheet();
 
 // closeAddSheet swaps back to the added providers list, restoring the saved
 // list scroll position and returning focus to Add provider.
@@ -15797,12 +15808,12 @@ document.addEventListener("visibilitychange", () => quotasInSight());
 // them again only when it differs from what is drawn, or on its first
 // answer, an empty one too (the cards stop waiting on it: usageWaiting).
 // Of two reads on their way, the later asked is the one that stands.
-let quotaHistSeq = 0, quotaHistV = 0;
+let quotaHistSeq = 0, quotaHistV = 0, quotaHistRead;
 function loadQuotaHist() {
   const seq = ++quotaHistSeq;
   return api("usage/quotas/history?days=45").then((h) => {
-    if (seq !== quotaHistSeq || !h || quotaHistV && JSON.stringify(h) === JSON.stringify(quotaHist)) return;
-    quotaHist = h; quotaHistV++;
+    if (seq !== quotaHistSeq || !h || quotaHistV && sameRead(h, quotaHistRead)) return;
+    quotaHist = h.accounts || h; quotaHistRead = h; quotaHistV++;
     if (quotas) renderQuotas(true);
   }, () => {});
 }
@@ -19347,7 +19358,7 @@ async function setGatewayPaused(on) {
   else if (out?.error) status(on && out.agent ? t("{agent} couldn't be disconnected: {error}", { agent: out.agent, error: out.error }) : out.error, "err");
   await Promise.allSettled([loadSettings(), loadProviders(), load(true)]);
 }
-async function loadSettings() {
+async function loadSettings(values) {
   const since = prefsWrites;
   if (fontList === null && !fontListError) loadFonts();
   const ask = api("settings");
@@ -19359,7 +19370,7 @@ async function loadSettings() {
   // opened from a Hide's status line while the write was out (chen,
   // 12-18), as those writes (Routing's Hides, the guide's x) don't draw
   // Settings themselves
-  if (!prefsSettled(since) && prefs) return void setTimeout(() => loadSettings().catch(settingsUnread), 300);
+  if (!prefsSettled(since) && prefs) return void setTimeout(() => loadSettings(values).catch(settingsUnread), 300);
   // the state's copy too, which the other pages draw from (#1433)
   prefs = state.settings = s;
   applyFeatures(s.builtins);
@@ -19373,8 +19384,14 @@ async function loadSettings() {
   // gateway mode turned in another tab, or the agents here come and gone
   if (web && (!!s.gatewayOn !== gatewayMode || s.gatewayOn && (s.gatewayWhy || "") !== gatewayWhy)) setGatewayMode(!!s.gatewayOn, s.gatewayWhy);
   $("#setUnread")?.remove(); // settingsunread.js's line, once read
-  renderSettings();
+  // read for its values alone (loadPrefs): the rows wait for the page or the
+  // sheet that shows them (show, rowsStale), once drawn they are kept up
+  if (values && !rowsOf && view !== "settings") prefsBase = prefsKeep(s);
+  else renderSettings();
 }
+// loadPrefs reads the settings for a page that shows none of Settings' rows:
+// a thousand elements were drawn out of sight as Gateway opened
+function loadPrefs() { return loadSettings(true); }
 // Settings never read (a magpie just restarted still starting, or the read
 // failed) left every page of them blank, with only the footer saying why
 // (WaiooT on X): settingsunread.js says so in the page and reads them again
@@ -21933,7 +21950,10 @@ async function show(v) {
   // and Providers' balances (rowBalance, plugins/usage/page.js), and again
   // while the page is in sight (quotasInSight); another page lets it go
   quotasInSight();
-  if (v === "settings") (settingsLoad = loadSettings()).then(back, settingsUnread);
+  if (v === "settings") {
+    if (prefs && !rowsOf) renderSettings(); // read under another page (loadPrefs)
+    (settingsLoad = loadSettings()).then(back, settingsUnread);
+  }
   if (v === "plugins") window.loadPlugins?.()?.then(back);
   if (v === "agents") remoteAgentsAt($("#agents"));
   // Agents opened from another page reads them again when the last read is

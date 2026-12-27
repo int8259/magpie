@@ -1044,9 +1044,9 @@ type Settings struct {
 	// (gateway.videomaker).
 	ImageGen string `json:"imageGen,omitempty"`
 	// VideoGen is the model a video request that names none is made with
-	// (generate_video, the gateway's /v1/videos): a model's id, or empty
-	// for one magpie picks (gateway.videomaker). ImageGen's "off" turns it
-	// off too.
+	// (generate_video, the gateway's /v1/videos): a model's id, "off", or
+	// empty for one magpie picks (gateway.videomaker). ImageGen's "off"
+	// turns it off too.
 	VideoGen string `json:"videoGen,omitempty"`
 	// SpeechToText and TextToSpeech are the models speech is turned into
 	// text with, and text read aloud with, when a request names none
@@ -3170,6 +3170,18 @@ func RefChecked() (*Settings, error) {
 	return owned()
 }
 
+// Counted is what the user lets magpie send of itself once a day
+// (internal/stats): that it is used, and with it what it is used with.
+// Settings that can't be read may hold their No, so they let neither go:
+// Shared's defaults for such a file would say yes to both.
+func Counted() (used, with bool) {
+	s, err := RefChecked()
+	if err != nil {
+		return false, false
+	}
+	return !s.NoStats, !s.NoStats && !s.NoUsageStats
+}
+
 // SharedModelIDs is Shared().ModelIDs, read for each model a list is
 // built of: only that field is parsed, once per change of the file, and a
 // missing file has none without the defaults Shared builds each time.
@@ -4292,8 +4304,8 @@ func saveOwn(s Settings, recording, reads bool) error {
 		}
 	}
 	s.VideoGen = strings.TrimSpace(s.VideoGen)
-	if s.VideoGen != "" && !strings.Contains(s.VideoGen, "/") {
-		return fmt.Errorf("the video generation model must be a model's id such as grok/grok-imagine-video, not %q", s.VideoGen)
+	if s.VideoGen != "" && s.VideoGen != "off" && !strings.Contains(s.VideoGen, "/") {
+		return fmt.Errorf("the video generation model must be a model's id such as grok/grok-imagine-video, or off, not %q", s.VideoGen)
 	}
 	rules, err := redact.CheckRules(s.RedactRules)
 	if err != nil {
