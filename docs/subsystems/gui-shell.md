@@ -135,8 +135,8 @@ each once and in its place, with what
 - the Routing page's script and styles as the pointer comes over the
   Routing tab, or as the tab opens, by a key or because it was the one left
   open;
-- the Routing page's styles alone for the strip of what the groups saved
-  (`panelStyle`, asked by `saved.js`);
+- what Routing shares with other pages (`routing/shared.css`) alone for the
+  strip of what the groups saved (`panelStyle`, asked by `saved.js`);
 - all of them, in the page's order, before a page of the window's opens in
   the panel (`show`), as the Library does for an agent's Add environment
   variable.
@@ -173,10 +173,13 @@ stylesheets as they are in the tree.
 ### What the window's page leaves for later
 
 The Library's and Routing's scripts are the two largest a page of the window
-has (2 MB between them), and a window that shows neither ran both. `mainPage`
-serves the window the document with `pageScripts` named as `type="late"`, and
+has (2 MB between them), and a window that shows neither ran both. A third
+of the page's styles (390 KB) are those of single pages, too: the Library's,
+Routing's, Sessions', Masking's and Skydive's. `mainPage` serves the window
+the document with `pageScripts` named as `type="late"` and `pageStyles` as
+`rel="late"`, and
 [`windowparts.js`](../../internal/gui/assets/windowparts.js), where the last
-of them was, stands in for their pages:
+of the scripts was, stands in for their pages:
 
 - `magpie.later(plugin, part)` ([plugin runtime](plugin-runtime.md)) puts an
   empty page where each goes, in the sidebar's order, with its title and the
@@ -184,13 +187,15 @@ of them was, stands in for their pages:
   button that hides the accounts is one of three `app.js` keeps alike from
   its start on, so Routing's is there from the start too and is put into the
   page once that is drawn;
-- `show` reads a page's script before it opens it, and the page before stays
-  up till then. The pointer coming down on a page's name in the sidebar has
-  it on its way. The last page asked for is the one shown, and a script that
-  didn't come is said in the status line and asked for again the next time;
+- `show` reads a page's stylesheet and script before it opens it, and the
+  page before stays up till both are here, so no page is drawn without its
+  styles. The pointer coming down on a page's name in the sidebar has them on
+  their way. The last page asked for is the one shown, and a part that didn't
+  come is said in the status line and asked for again the next time;
 - a window that opens on one of these pages (`view`, `magpie.lastView`, a
   shared group's or library's link) has the script written into the page in
-  its place, before `app.js`, as if it had never been late;
+  its place, before `app.js`, as if it had never been late, and its
+  stylesheet asked for at once;
 - what other pages ask of Routing's script (`openRoute`, `newGroupWith`,
   `routingOpenGroup`, `routingGroupsFor`, `routingAddMember`) and the
   settings search's groups (`routingRead`) read it first.
@@ -198,9 +203,27 @@ of them was, stands in for their pages:
 So nothing reads `/api/gateway/groups`, the last requests' traces or the
 Library's twenty-second poll before something that shows them was opened. What
 a kept script calls of Routing's stays in `routing/names.js` (`kindName`,
-`purposeOf`, `routedWhy`, `routeOf`). `panel_page_test.go` holds this list
-too, and `window-page-parts.test.cjs` compares each page with a window's that
-had every script from the start.
+`purposeOf`, `routedWhy`, `routeOf`).
+
+A stylesheet in `pageStyles` has only what its own page wears. A rule for
+something that another page, a sheet or a setting draws as well goes into the
+plugin's other sheet, which the window has from the start: `routing/shared.css`
+(the saved groups, a condition's row, the model patterns), `library/shared.css`
+(what the skill check found, a skill's tag) and `redact/settings.css`
+(Settings' part of masking). A late sheet is put where its link stands, so the
+order of the rules is the document's whenever it comes. Until it is here it is
+for no medium (`media="not all"`): while a stylesheet that applies is on its
+way, WebKit answers `getComputedStyle` with the styles from before it was asked
+for, and a script that measures the page (the phone's tab bar) lays it out
+wrong. `panel_page_test.go` holds these lists too, and
+`window-page-parts.test.cjs` compares each page with a window's that had
+everything from the start.
+
+While a page's files are read, `view` in app.js still names the page before it
+and `window.comingView` the one on its way. What goes off a page that is gone
+(gateway mode, a built-in switched off) calls `leaveGone()`, which judges the
+one on its way: judged by `view` alone, a reload of Sessions in gateway mode
+landed on Providers.
 
 ### The window asked for a page while it is up
 
@@ -2411,7 +2434,7 @@ covers it in both engines, every language and a narrow window.
 - A plan whose usage is told only to a web sign-in has it one click from its card's notice (@Mon01759765219 on X: the tray panel's 「需要登录千问 AI 平台」 could not be clicked). `quotaFixAt` in [`app.js`](../../internal/gui/assets/app.js) imports [`quotafix.js`](../../internal/gui/assets/quotafix.js) for a card whose error may be one; on the Usage page it puts a button after the words (Sign in, in place of Open settings, which opened Advanced while the sign-in is not there), and in the tray panel, full or Minimal, the words themselves become the button, underlined, so the card keeps its size. A Qwen AI platform plan's sign-in starts at once, the same one the editor's *Sign in to the Qwen AI platform ↗* starts (`qianwenSignIn` in [`qianwenplan.js`](../../internal/gui/assets/qianwenplan.js)), for the card's key when the card says one (`signInKey`: that key's own sign-in, a key of another platform account than the provider's, its Change key box's Advanced fold `qianwenKeySignIn` in [`keyedit.js`](../../internal/gui/assets/keyedit.js), `qianwen-key-session.test.cjs`); the notice says Approve the sign-in in your browser… until it ends, and the card is read again then. Baidu Qianfan's console and StepFun's Step Plan sign-ins are brought by a bookmarklet and pasted in the editor, so their notices open the provider's editor (from the panel, the main window's, `window/main?view=providers&edit=`). A card that needs an access key opens Advanced from the Usage page as before; in the panel its notice is still text. `qianwen-plan.test.cjs`, `quota-signin-notice.test.cjs`.
 - A window that a community plugin serves in another way names it (`QuotaWindow.Plugin`, its link's words `PluginSays`): a Mistral Vibe key's *Requests from magpie* row names the Mistral Vibe plugin, which spends the Vibe month (dalek on Discord asked how to use it). `quotaWindows` imports [`quotafix.js`](../../internal/gui/assets/quotafix.js) for such a window, and `quotaPlugin` puts the words, as a link, on the window's second line (`.quota-reset`): it opens Discover looking for the plugin's provider id (`openPlugins`) while the plugin isn't installed, its sign-in (`pluginSignIn`) while it is and isn't signed in, and is gone once it is signed in (`providers.plugins`, by `pid`). A providers list that can't be read shows no link. A past cycle's card has none. `mistral-vibe-plugin-link.test.cjs`.
 - The Providers page has a search box over its list (#1614, `findProviders` in [`app.js`](../../internal/gui/assets/app.js)): the words typed keep the rows, on and off, whose text or data say them all: name, id, preset, addresses, every model's id and name, the account's user and plan and each login's, account names and key names. The Turned off fold stays open while searching; Escape or clearing the box shows every row and the fold as it was. A row reorders by dragging its logo, Alt+↑/↓ or Alt+Shift+↑/↓ (top, bottom), one switched off among the ones off (`pvMates`, `onProviderIds(off)`; chen on Discord), so the order of the ones on, the one providers are tried in, stays; one that is on also from its right-click menu (`pvMenu` in [`pvgroups.js`](../../internal/gui/assets/pvgroups.js), imported on the first right-click: Move to top, Move up, Move down, Move to bottom, Move to group). While searching, a step or a drop moves it among the rows shown (it takes the place of the row it passes, `stepProvider`) and the hidden ones keep their order; Move to top and Move to bottom go to the ends of the whole list. Every move saves the whole order through `POST /api/providers/arrange`. See `provider-find.test.cjs` and `provider-order.test.cjs`.
-- What can be added is under the Providers page's own list too (`#pvBelow`, `drawBelow` in [`addcatalog.js`](../../internal/gui/assets/addcatalog.js); the owner: Partners were seen only behind Add provider), as well as in the add sheet: the same sections and tiles, drawn by one `drawCatalog`, which app.js imports with the editor's scripts (`advMod`) and waits for before the page first draws, so it never comes in late. It has no search of its own: the page's narrows it with the list, and it goes when nothing in it matches. It isn't there while the sheet has the page, while selecting, with no provider added, or when `providers.json` can't be read. An editor opened from one of its tiles gives the focus back to that tile. A partner there counts as shown when its tile is scrolled to, once a visit, not when it is drawn, and its light runs once a run of the app. A redraw under way (the page's answers coming in, as the sheet opens from Agents) carries the light on from where it was; a search ends it. Add provider glides the page to it (`toCatalog`): one minimum-jerk curve over 360 to 900 ms by the distance, not the app's short-move curves, which leap over a list this long. The target is measured again at every frame, a late frame is a pause, and a wheel, touch, press or scroll key takes over. A second press of the button on the way asks for the scroll again: a click ends the one before it and holds the page, which put the glide back. The button opens the sheet only where the catalog isn't there; a search that finds providers and nothing to add is put away first. The Agents and Routing pages' ways to add a provider still open the sheet. Its row's Custom provider and Import… dock into the held `#pvHead`, right before Add provider, once the row has gone under it (`dockTools`, asked at every scroll, resize and redraw by addfloat.js): a second pair (`#pvDock`), so neither the page nor the head changes its height. The dock is empty while it is away, since a dialog finds the button it came from by the first `data-pick` in the page. Where the words don't fit, `fitDock` shortens them a step at a time (`data-dock` on the head: Custom, then Hide accounts as its eye, then Add provider as its plus), each still read out whole. See `add-below.test.cjs`, `add-glide.test.cjs` and `dock-tools.test.cjs`.
+- What can be added is under the Providers page's own list too (`#pvBelow`, `drawBelow` in [`addcatalog.js`](../../internal/gui/assets/addcatalog.js); the owner: Partners were seen only behind Add provider), as well as in the add sheet: the same sections and tiles, drawn by one `drawCatalog`, which app.js imports with the editor's scripts (`advMod`) and waits for before the page first draws, so it never comes in late. It has no search of its own: the page's narrows it with the list, and it goes when nothing in it matches. It isn't there while the sheet has the page, while selecting, with no provider added, or when `providers.json` can't be read. An editor opened from one of its tiles gives the focus back to that tile. A partner there counts as shown when its tile is scrolled to, once a visit, not when it is drawn, and its light runs once a run of the app. A redraw under way (the page's answers coming in, as the sheet opens from Agents) carries the light on from where it was; a search ends it. Add provider glides the page to it (`toCatalog`): one minimum-jerk curve over 360 to 900 ms by the distance, not the app's short-move curves, which leap over a list this long. The target is measured again at every frame, a late frame is a pause, and a wheel, touch, press or scroll key takes over. A second press of the button on the way asks for the scroll again: a click ends the one before it and holds the page, which put the glide back. The button opens the sheet only where the catalog isn't there; a search that finds providers and nothing to add is put away first. The Agents and Routing pages' ways to add a provider still open the sheet. Its row's Custom provider and Import… dock into the held `#pvHead`, right before Add provider, once the row has gone under it (`dockTools`, asked at every scroll, resize and redraw by addfloat.js): a second pair (`#pvDock`), so neither the page nor the head changes its height. The dock is empty while it is away, since a dialog finds the button it came from by the first `data-pick` in the page. Where the words don't fit, `fitDock` shortens them a step at a time (`data-dock` on the head: Custom, then Hide accounts as its eye, then Add provider as its plus), each still read out whole. Its head folds it (`#foldBelow`, open by default, the choice kept in this browser's `magpie.addBelowFolded`): only what comes after Partners folds (`#pvMore`), never Partners or the two buttons beside the head. A search, a sign-in under way in it, and Add provider until the page is left show it whatever the choice, and leave the choice alone. See `add-below.test.cjs`, `add-below-fold.test.cjs`, `add-glide.test.cjs` and `dock-tools.test.cjs`.
 - Providers are removed several at once from Select, beside the search box (`#pvSelect`, shown with two providers or more; eiyuuzaki2333 on X). Picking (`pvSel` in [`app.js`](../../internal/gui/assets/app.js); `pickedProviderRow`, `pvSelBar` and `removePicked` in [`pvpick.js`](../../internal/gui/assets/pvpick.js), imported when Select is first clicked, so the core carries only the button and two lines in `renderProviders`) puts a box on every row, takes the handle and switch away and opens no editor: a click on a row picks it, Shift picks the rows shown between, and the bar's box picks every row shown (a search narrows it; the closed Turned off fold's rows are not shown). Remove asks once, in the app's own dialog (`confirmAction`), with the count and every name, and posts `POST /api/providers/delete {ids}` (`providerRoutes` in [`providers.go`](../../internal/gui/providers.go)). That runs `provider.Delete` for each id, as the editor's Remove does, inside one `agent.Reseat`, so agents move once, to where they end up. A provider it can't remove comes back in `unremoved` with why, stays picked and is named in the status; it is refused only when nothing was removed. Done, Escape or a removal that leaves nothing picked ends picking. See `provider-bulk-remove.test.cjs` and `TestProvidersDeleteSeveral`.
 - A provider is removed from the list one at a time too, without opening its editor (@Mon01759765219 on X: an API-key provider, one under Turned off too, was removed only from the editor's bottom-left corner). A row's right-click menu (`pvMenu` in [`pvgroups.js`](../../internal/gui/assets/pvgroups.js)) ends in Remove, on a provider that is on and on one switched off (where Move to group was all it had). It is the editor's own: `providerAction("delete")`, behind `confirmRemoval`'s question and `leaveDraft` for an editor with unsaved changes. The rows look as they did. One a setting is on a model of stays, and the status says which setting ([routing](gateway-routing.md)). `provider-remove-menu.test.cjs`.
 - Adding a provider highlights the newly added row(s) on the Providers page once the editor or import dialog closes (`pvIds`/`pvMarkAdded` in [`app.js`](../../internal/gui/assets/app.js), loading [`pvadded.js`](../../internal/gui/assets/pvadded.js) on demand): it clears an active search filter only when that filter hides the new row, unfolds a folded group (`pvUnfoldGroup` in [`pvgroups.js`](../../internal/gui/assets/pvgroups.js)) or the Turned off fold if the row landed there, glides the view when the row is out of sight (without scrolling when already visible), and flashes a rounded `--accent` inset outline (`.row.provider.pv-added::before`, `pv-added-ring`) that survives mid-flight `renderProviders` redraws via `--pv-added-delay` and stays a calm static outline under reduced motion (system or Settings). Editing or renaming an existing provider does not flash. `provider-added-flash.test.cjs`.
@@ -3581,9 +3604,10 @@ v0.1.4166's release check waited on the dialog with no gateway
 A folder on another drive (`D:\magpie`), or at the top of `C:`, has what the
 drive gives every account: to change what is in it, magpie.exe included,
 which then runs as the user. So the folder an install makes, and the exe,
-`magpie.com`, `magpie.cmd` and a waiting update in it, are the user's,
-administrators' and SYSTEM's to change and everyone else's to start only,
-from the moment each is made (`appdir.MkdirProgram`, `appdir.CreateProgram`).
+`magpie.com`, `magpie.cmd`, `claude-magpie.cmd` (each of `update.Launchers`)
+and a waiting update in it, are the user's, administrators' and SYSTEM's to
+change and everyone else's to start only, from the moment each is made
+(`appdir.MkdirProgram`, `appdir.CreateProgram`).
 `update.KeepProgram` does the same at each start for what an older magpie
 left, and for a portable exe, whose folder keeps its own permissions, since
 it may hold other things (a Downloads folder on `D:`); the folders above are
@@ -3593,7 +3617,11 @@ refused in the dialog (`appdir.ErrOthersFolder`), and an exe already in one
 runs with a line in the log. The `conpty` folder beside the exe is used only
 when no other account put it or its files there. Not kept: exFAT and FAT32,
 which have no permissions, a share, and a drive whose top gives everyone
-full control of the folders in it. See `TestProgram*` in
+full control of the folders in it. A portable magpie's own folder there isn't
+put on PATH either: another account could put a `git.exe` in it, which would
+run as the user in every terminal. Its command goes where an install would
+(`comDir`, `appdir.OthersMayAdd`), as that of a magpie in Downloads does; a
+PATH an older magpie wrote is left as it is. See `TestProgram*` in
 [`appdir`](../../internal/appdir/program_windows_test.go),
 [`update`](../../internal/update/program_windows_test.go) and
 [`tuidrive`](../../internal/tuidrive/term_windows_test.go).

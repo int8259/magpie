@@ -1781,7 +1781,8 @@ node --test internal/gui/tests/segs-press-redraw.test.cjs
 
 `segs-glide.test.cjs` records every thumb on Settings → General frame by
 frame while Lightweight mode is clicked. General is opened from another tab
-first (drawn while hidden): every thumb is under its option. A save whose
+first (drawn while hidden): every thumb is under its option, and those under
+Advanced once it is opened. A save whose
 answer comes back mid-glide, one answered at once, and one with the page
 drawn twice more on the way each move the clicked thumb one way only, never
 back, and end under the option, while every other thumb on the page doesn't
@@ -1793,6 +1794,15 @@ Chromium's CPU):
 
 ```sh
 node --test internal/gui/tests/segs-glide.test.cjs
+```
+
+`thumb-pressed.test.cjs` presses every tab of the header and every Theme in
+Settings for 0, 40 and 250ms: the thumb comes to rest at the same place. An
+option is drawn smaller while it is pressed, and the thumb was up to a pixel
+off after an ordinary press. Chromium and WebKit, English and Chinese:
+
+```sh
+node --test internal/gui/tests/thumb-pressed.test.cjs
 ```
 
 `thumb-reduced-motion.test.cjs` clicks the header's tabs, a switch in
@@ -1882,6 +1892,15 @@ and it goes when nothing matches, while selecting, with the sheet open and
 with no provider added. Every language, at 1280px, 900px and 420px, in
 Chromium and WebKit; `MAGPIE_ASSETS` selects older assets to see it fail,
 `BROWSER` narrows a run.
+
+`add-below-fold.test.cjs` checks that the catalog under the list folds by its
+head: open at first, only what comes after the partners folded, the choice
+kept over a reload and a redraw, with the focus on the head and no motion; a
+search, a sign-in under way and Add provider show it and leave the choice
+alone; the pressed head stays where it was, or the page shows its end where
+that would leave the window nearly blank. Every language, at 1280px, 900px
+and 420px, in Chromium and WebKit; `MAGPIE_ASSETS` selects older assets to
+see it fail, `BROWSER` narrows a run, `SHOTS` keeps screenshots.
 
 `add-glide.test.cjs` presses Add provider and follows the page down to that
 catalog, frame by frame, on a clock of its own, so a busy machine changes

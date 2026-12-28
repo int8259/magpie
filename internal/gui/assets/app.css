@@ -4861,7 +4861,9 @@ body.web .wall-folder > .wf-top { overflow-y: scroll; }
 #pvBelow > .row-head { flex-wrap: wrap; height: auto; min-height: 26px; row-gap: 4px; }
 #pvBelow > .row-head::after { content: none; }
 #pvBelow .add-tools { order: 0; flex: 0 1 auto; margin-left: auto; }
-#pvBelow .tiles > :is(.kind, .kind-row):first-child, #pvBelow .kind-row:first-child .kind { padding-top: 12px; }
+#pvBelow .tiles > :is(.kind, .kind-row):first-child, #pvBelow .kind-row:first-child .kind, #pvMore:first-child > .kind:first-child { padding-top: 12px; }
+#pvBelow .fold { flex: none; }
+#pvBelow .fold:disabled { cursor: default; opacity: 1; background: none; color: var(--faint); }
 /* those two in the page's held head once their row is under it (dockTools);
    where the words don't fit, Hide accounts is its eye and then Add provider
    its plus (fitDock), their names still read out */
@@ -7546,3 +7548,6 @@ html:not(.omarchy) body.linux .lib-subbar { background: var(--card-2); }
 .pii { filter: blur(2.2px); opacity: .5; user-select: none; }
 .masking .pii { animation: rtpii .35s ease-out backwards; }
 @keyframes rtpii { from { filter: blur(0); opacity: 1; } }
+
+/* a session's label, on its own page and in Usage's Sessions */
+.sm-label { display: inline-block; max-width: 160px; padding: 0 6px; border-radius: 4px; background: var(--pill); color: var(--fg-2); font-size: 10.5px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
