@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -118,5 +120,82 @@ func TestWSLAgentCLIVersionAndUpdate(t *testing.T) {
 	}
 	if asked["Stopped"] != before {
 		t.Fatalf("a stopped distro was asked %d times", asked["Stopped"]-before)
+	}
+}
+
+// A pnpm global shim is a script, not a link. Only the package the
+// agent actually uses may be updated, even in a custom PNPM_HOME (#10624).
+func TestWSLPnpmShim(t *testing.T) {
+	const home = "/home/me/my tools"
+	const bin = home + "/claude"
+	d := distro{Name: "Ubuntu"}
+	w := wslCLI{bin: bin, real: bin, store: "/.pnpm/@anthropic-ai+claude-code@2/node_modules/@anthropic-ai/claude-code/", pnpm: home + "/pnpm"}
+	u := wslHowInstalled(d, cliSpecs["claude"], w)
+	if u == nil || u.via != "pnpm" || u.path != home || u.wsl != d.Name ||
+		strings.Join(u.cmd, "|") != home+"/pnpm|add|-g|--allow-build=@anthropic-ai/claude-code|@anthropic-ai/claude-code@latest" {
+		t.Fatalf("pnpm updater: %+v", u)
+	}
+	if u := wslHowInstalled(d, cliSpecs["codex"], w); u != nil {
+		t.Errorf("Claude shim mistaken for Codex: %+v", u)
+	}
+	w.pnpm = ""
+	if u := wslHowInstalled(d, cliSpecs["claude"], w); u != nil {
+		t.Errorf("no pnpm in the distro: %+v", u)
+	}
+}
+
+// Run both distro scripts under sh. The fake pnpm only prints its
+// environment and arguments. Nothing on the host is installed or updated.
+func TestWSLPnpmScripts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the probe runs in a Linux distro")
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(home, "custom tools")
+	if err := os.MkdirAll(filepath.Join(dir, "global"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shim := strings.ReplaceAll(pnpm10CodexShim, "$PNPM_HOME", dir)
+	bin := file(t, filepath.Join(dir, "codex"), shim)
+	file(t, filepath.Join(dir, "node"), "#!/bin/sh\necho codex-cli 0.179.0\n")
+	file(t, filepath.Join(dir, "pnpm"), "#!/bin/sh\nprintf '%s\\n' \"$PNPM_HOME\" \"${PATH%%:*}\" \"$@\"\n")
+	old := wslRun
+	t.Cleanup(func() { wslRun = old })
+	wslRun = func(_ time.Duration, args ...string) ([]byte, error) {
+		if len(args) < 6 || args[3] != "sh" {
+			return nil, fmt.Errorf("unexpected probe: %q", args)
+		}
+		cmd := exec.Command("/bin/sh", args[4:]...)
+		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		return cmd.Output()
+	}
+	d := distro{Name: "TestWSLPnpmScripts", Paths: map[string]string{"codex": bin}}
+	key := d.Name + "\x00codex"
+	t.Cleanup(func() { wslProbes.forget(key) })
+	probe := func() *updater {
+		t.Helper()
+		wslProbes.forget(key)
+		w, ok := askWSLCLI(d, "codex", cliSpecs["codex"])
+		if !ok || w.version() != "0.179.0" {
+			t.Fatalf("probe: %+v", w)
+		}
+		return wslHowInstalled(d, cliSpecs["codex"], w)
+	}
+	u := probe()
+	if u == nil || u.cmd[0] != filepath.Join(dir, "pnpm") {
+		t.Fatalf("expected pnpm beside the shim: %+v", u)
+	}
+	out, err := wslRunUpdate(time.Minute, u)
+	if err != nil || string(out) != dir+"\n"+dir+"\nadd\n-g\n@openai/codex@latest\n" {
+		t.Fatalf("update: %q, %v", out, err)
+	}
+	if err := os.WriteFile(bin, []byte(shim+strings.Repeat("#", 64<<10)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if u := probe(); u != nil {
+		t.Fatalf("oversized script: %+v", u)
 	}
 }

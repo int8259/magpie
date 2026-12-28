@@ -40,7 +40,21 @@ fi
 PATH="$(dirname "$b"):${r%%/lib/node_modules/*}/bin:$HOME/.local/bin:$HOME/.bun/bin:$PATH"
 o=$("$b" --version 2>&1 </dev/null); c=$?
 echo "code:$c"
-echo "ver:$(printf %s "$o" | head -n 3 | tr '\n' ' ')"`
+echo "ver:$(printf %s "$o" | head -n 3 | tr '\n' ' ')"
+# pnpm's global bin holds scripts, so readlink alone names no package.
+# Keep just the store reference, never the script or its environment.
+home=${r%/*}
+if [ -d "$home/global" ] && [ -f "$r" ] && [ "$(wc -c < "$r")" -le 65536 ]; then
+  store=$(LC_ALL=C grep -Eo '/\.pnpm/[^/[:space:]]+/node_modules/(@[a-zA-Z0-9._-]+/)?[a-zA-Z0-9._-]+/' "$r" | head -n 1)
+  if [ -n "$store" ]; then
+    PATH="$home:$PATH"
+    ` + wslFinder + `
+    if ! wslwin "$home" && n=$(wslcmd pnpm); then
+      echo "store:$store"
+      echo "pnpm:$n"
+    fi
+  fi
+fi`
 
 // wslCLI is what a distro said of a CLI.
 type wslCLI struct {
@@ -50,6 +64,8 @@ type wslCLI struct {
 	// the distro's npm, "" when none was found
 	managed bool
 	npm     string
+	// The package path named by a pnpm global shim and the distro's pnpm.
+	store, pnpm string
 }
 
 func (w wslCLI) version() string { return parseVersion(w.out) }
@@ -115,6 +131,10 @@ func askWSLCLI(d distro, kind string, spec cliSpec) (wslCLI, bool) {
 			fmt.Sscan(v, &w.code)
 		case "ver":
 			w.out = v
+		case "store":
+			w.store = v
+		case "pnpm":
+			w.pnpm = v
 		case "managed":
 			w.managed = true
 		case "npm":
@@ -167,6 +187,12 @@ func wslHowInstalled(d distro, spec cliSpec, w wslCLI) *updater {
 		return u
 	}
 	for _, pkg := range spec.npm {
+		if w.pnpm != "" && strings.Contains(w.store, "/node_modules/"+pkg+"/") {
+			// Only a known package from cliSpecs may be updated. The global
+			// folder beside the resolved shim identifies PNPM_HOME (#10624).
+			return &updater{via: "pnpm", pkg: pkg, wsl: d.Name, path: path.Dir(real),
+				cmd: withScripts([]string{w.pnpm, "add", "-g"}, "pnpm", pkg, spec.scripts)}
+		}
 		if u := wslFromNodeModules(d, pkg, spec.scripts, bin, real); u != nil {
 			return u
 		}
@@ -233,6 +259,11 @@ var wslRunUpdate = func(timeout time.Duration, u *updater) ([]byte, error) {
 	args := []string{"-d", u.wsl, "-e", "sh", "-c", `d="$1"; shift; PATH="$d:$HOME/.local/bin:$HOME/.bun/bin:$PATH"; export PATH; exec env NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 NO_COLOR=1 CLINE_NO_AUTO_UPDATE=1 "$@" 2>&1`, "sh", u.path}
 	if u.path == "" {
 		args[len(args)-1] = "/usr/bin" // wsl.exe drops an empty argument
+	}
+	if u.via == "pnpm" && u.path != "" {
+		// The shell prepends this directory to PATH. Pass the assignment
+		// to env as one argument, including when the path contains spaces.
+		args = append(args, "PNPM_HOME="+u.path)
 	}
 	if u.out != nil {
 		return wslRunTo(timeout, u.out, append(args, u.cmd...)...)
