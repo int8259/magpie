@@ -259,6 +259,9 @@ type Provider struct {
 	// Compaction declares support for Responses compaction_trigger and sealed items.
 	// The user still enables it with provider.Provider.NativeCompaction.
 	Compaction bool `json:"compaction,omitempty"`
+	// DisableGenerationRetries keeps stream translation from asking a
+	// stateful provider for another generation of the same turn (#11579).
+	DisableGenerationRetries bool `json:"disableGenerationRetries,omitempty"`
 	// Seals says the provider's upstream seals a Codex V2 lead's subagent
 	// tasks as the ChatGPT backend does and opens them again on any of its
 	// accounts (encrypted_function_args, an agent_message's

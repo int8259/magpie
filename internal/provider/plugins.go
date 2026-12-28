@@ -220,6 +220,12 @@ func (p *Provider) PluginTakesDeferred() bool {
 	return p.IsPlugin() && p.Account.plugin.DeferredTools
 }
 
+// PluginDisablesGenerationRetries reports whether the plugin owns recovery
+// once the gateway starts translating a stream.
+func (p *Provider) PluginDisablesGenerationRetries() bool {
+	return p.IsPlugin() && p.Account.plugin.DisableGenerationRetries
+}
+
 // PluginSeals is whether p is a plugin's provider whose config hook says
 // its upstream seals a Codex lead's subagent tasks as the ChatGPT backend
 // does and opens them again (plugin.Provider.Seals, #10456).

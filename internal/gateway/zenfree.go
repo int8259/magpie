@@ -257,20 +257,21 @@ func openCodeDir(dir string) string {
 // zenReply turns the model's events back into the client's: its tools'
 // names, and no call of a stub. One is made for each reply.
 type zenReply struct {
-	z              *zenTools
-	dropping       bool      // the open tool call is a stub's
-	stubbed        string    // the last stub called
-	hidden         collector // the turn so far, while it called stubs only
-	retry, retried bool
-	calls          int    // calls handed on
-	said           bool   // text handed on
-	gap            bool   // the round before said something: a blank line goes between
-	shell          *Event // the open call awaiting its complete Bash parameters
-	args           strings.Builder
+	z         *zenTools
+	dropping  bool      // the open tool call is a stub's
+	stubbed   string    // the last stub called
+	hidden    collector // the turn so far, while it called stubs only
+	retry     bool
+	lastRound bool   // a stub ends the reply without asking again
+	calls     int    // calls handed on
+	said      bool   // text handed on
+	gap       bool   // the round before said something: a blank line goes between
+	shell     *Event // the open call awaiting its complete Bash parameters
+	args      strings.Builder
 }
 
 func (f *zenReply) see(ev Event, emit func(Event)) {
-	if !f.retried && f.calls == 0 {
+	if !f.lastRound && f.calls == 0 {
 		f.hidden.add(ev)
 	}
 	// Text and reasoning can arrive between fragments of the open call.
@@ -309,7 +310,7 @@ func (f *zenReply) see(ev Event, emit func(Event)) {
 	case KStop:
 		f.dropping = false
 		if f.stubbed != "" && f.calls == 0 {
-			if !f.retried && (ev.Stop == "tool" || ev.Stop == "stop") {
+			if !f.lastRound && (ev.Stop == "tool" || ev.Stop == "stop") {
 				f.retry = true
 				return
 			}
@@ -365,7 +366,7 @@ func (f *zenReply) answer(ctx context.Context, req *Request, ask round, emit fun
 	}
 	q := *req
 	q.Messages = append(slices.Clip(q.Messages), Message{Role: "assistant", Parts: first.Parts}, Message{Role: "user", Parts: results})
-	*f = zenReply{z: f.z, retried: true, gap: f.said}
+	*f = zenReply{z: f.z, lastRound: true, gap: f.said}
 	in, status, msg := ask(ctx, &q)
 	if in == nil {
 		emit(Event{Kind: KError, Status: status, Text: msg})

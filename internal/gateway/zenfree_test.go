@@ -269,7 +269,7 @@ func TestZenFreeStubAfterText(t *testing.T) {
 // being left out: what is left of its arguments doesn't reach the client.
 func TestZenFreeStubArgsAroundText(t *testing.T) {
 	for _, between := range []Event{{Kind: KText, Text: "hm"}, {Kind: KThink, Text: "hm"}} {
-		f := &zenReply{z: zenFreeTools(&Request{Tools: []Tool{{Name: "Read"}}}), retried: true}
+		f := &zenReply{z: zenFreeTools(&Request{Tools: []Tool{{Name: "Read"}}}), lastRound: true}
 		var got []Event
 		for _, ev := range []Event{{Kind: KToolStart, ID: "a", Name: "write"}, {Kind: KToolArgs, Text: `{"a"`}, between, {Kind: KToolArgs, Text: `:1}`}, {Kind: KStop, Stop: "tool"}} {
 			f.see(ev, func(ev Event) { got = append(got, ev) })

@@ -3124,6 +3124,7 @@ async function info(id, key, strict, limit, quiet, signal, refresh, local) {
     // subagent tasks as the ChatGPT backend does and opens them again, so
     // a sealed task goes back to it (#10456)
     seals: cfg?.seals === true,
+    disableGenerationRetries: cfg?.disableGenerationRetries === true,
     models: {},
   }
   if (md) for (const m of Object.values(md.models ?? {})) out.models[m.id] = fromModelsDev(md, m)
@@ -3823,6 +3824,7 @@ function rowOf(id, a, keys, stored, p, own) {
     passthrough: p.passthrough === true,
     compaction: p.compaction === true,
     seals: p.seals === true,
+    disableGenerationRetries: p.disableGenerationRetries === true,
     maxConcurrency: concurrencyOf(a),
     maxAccounts: atOnceOf(a),
     signedIn: keys.length > 0,

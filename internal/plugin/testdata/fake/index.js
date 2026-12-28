@@ -90,6 +90,7 @@ export const FakePlugin = async ({ client, magpie }) => ({
     if (process.env.FAKE_CHAT_ONLY) {
       cfg.provider[ID].models = { "fake-1": { name: "Fake One", limit: { context: 1000, output: 100 } } }
     }
+    if (process.env.FAKE_LARGE_OUTPUT) cfg.provider[ID].models["fake-1"].limit = { context: 131072, output: 32768 }
     // $FAKE_SPLIT: a provider declared as WorkBuddy's plugin declares it,
     // its chat at <root>/v2 and its Claude model on Messages at <root>/v1,
     // the loader giving no base (each model's own URL says where it goes)
@@ -239,6 +240,7 @@ export const FakePlugin = async ({ client, magpie }) => ({
     if (process.env.FAKE_DEFERRED) cfg.provider[ID].deferredTools = true
     // $FAKE_PASSTHROUGH: the provider wants the agent's request as sent
     if (process.env.FAKE_COMPACTION) cfg.provider[ID].compaction = true
+    if (process.env.FAKE_DISABLE_GENERATION_RETRIES) cfg.provider[ID].disableGenerationRetries = true
     // $FAKE_SEALS: its upstream seals Codex's subagent tasks (#10456)
     if (process.env.FAKE_SEALS) cfg.provider[ID].seals = true
     if (process.env.FAKE_PASSTHROUGH) cfg.provider[ID].passthrough = true

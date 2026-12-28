@@ -536,8 +536,16 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 	enc := encoder(from, sw, request, u)
 	free := request.Free
 	cont := &continuation{mode: prefillHow(p, to, model)}
-	if !s.fits(p.ID, prefillRefused(model), to) {
-		// the model turned a prefill away before (prefill.go, #1447)
+	// A plugin may already have recorded the turn even if the agent saw
+	// only reasoning. Do not generate it again or ask for a continuation
+	// in that case. Routing retries are a separate decision (#11579).
+	single := p.PluginDisablesGenerationRetries()
+	if single && zen != nil {
+		// End a stub-only turn as Zen normally does on its last round.
+		zen.lastRound = true
+	}
+	if single || !s.fits(p.ID, prefillRefused(model), to) {
+		// No continuation, including after a refused prefill (#1447).
 		cont.mode = ""
 	}
 	var failed, failedCode string
@@ -590,7 +598,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 			// only reasoning nobody acts on: a text or a call the agent
 			// has would be said twice, and a continuation's prefill would
 			// be asked to go on with the loop
-			if !t.reasoning || spoke || cont.resume || reasks >= loopReasks || r.Context().Err() != nil || p.PassesErrors() {
+			if single || !t.reasoning || spoke || cont.resume || reasks >= loopReasks || r.Context().Err() != nil || p.PassesErrors() {
 				return false
 			}
 			reasks++
@@ -902,7 +910,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 				}
 			}
 			if (empty || counts && uncounted(this) || voids && stop == "" || chatThoughtEmpty(actual, tail.thought, tail.hasUsage, stop)) && !said && answersNothing(stop) {
-				if empties < emptyRetries(w, r.Context()) && r.Context().Err() == nil && !p.PassesErrors() {
+				if !single && empties < emptyRetries(w, r.Context()) && r.Context().Err() == nil && !p.PassesErrors() {
 					// asked again here first, for the agent to have the
 					// answer rather than the error: Gemini on a long
 					// conversation now and then ends with only its
@@ -927,6 +935,10 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 				break
 			}
 			if voids && replyCheck(r.Context()) == nil && cutVoid(stop, !said, this.Output, request.MaxTokens) {
+				if single {
+					failed = cutVoidFailed(p.Name, named, 0)
+					break
+				}
 				// a void cut at its length fails at once, never asked again
 				// at the same limit: its budget is spent, and a second ask
 				// at the same max_tokens would mostly spend it twice over
