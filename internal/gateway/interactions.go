@@ -772,7 +772,7 @@ func (x *ixWriter) Write(p []byte) (int, error) {
 	if !x.sse || x.status >= 300 {
 		return len(p), nil
 	}
-	for {
+	for more := lineEnded(x.buf, len(p)) >= 0; more; {
 		i := bytes.IndexByte(x.buf, '\n')
 		if i < 0 {
 			break
@@ -1083,6 +1083,7 @@ func (x *ixWriter) finish() {
 		// an error in Google's shape, as the Gemini route said it
 		if ct := x.header.Get("Content-Type"); ct != "" {
 			x.w.Header().Set("Content-Type", ct)
+			notAPage(x.w.Header())
 		}
 		if x.started {
 			msg := topGet(x.buf, "error").Get("message").String()
