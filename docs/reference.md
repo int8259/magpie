@@ -3178,6 +3178,13 @@ With either of those ticked, *Switch Codex's account automatically* or
 auto-switch <codex|claude> off`) turns magpie's own move off: the agent
 stays on the account you sign it in to, even once that is used up, till
 you pick another (xiaoyumuxi on Discord). It is on till you turn it off.
+Under it, once there are two accounts to move to, *Next account* says
+which it goes to: *In order*, the next in the list, or *Soonest weekly
+reset*, the one with room whose weekly allowance resets soonest, as what
+that one has left is lost first (`magpie accounts auto-switch
+<codex|claude> soonest`, `in-order` for the list again; nidhogg1024 on
+X). An account whose 5 hours are used up, or that is past the limit you
+set it, is passed over either way.
 
 Pi's own ChatGPT login (its `openai-codex` entry in `auth.json` under
 `PI_CODING_AGENT_DIR`, else `~/.pi/agent`) can be signed in to a saved
@@ -5810,13 +5817,14 @@ For GitHub:
 
 ## OTLP export
 
-Settings → Observability can export gateway request metadata over OTLP/HTTP
-(JSON). Export is off by default. Set the collector's base URL and optional
-headers, then enable **OTLP export**. **Export metrics** is separately off by
-default; enable it for a collector that accepts duration and token histograms.
-No restart is needed for saved settings. The export is the built-in plugin
-`otel` (Observability in Plugins › Built-in), which stays on while settings
-or the environment say to export.
+Settings → Observability can export gateway request metadata over OTLP/HTTP,
+as JSON, or as Protobuf to a collector that answers JSON with 415 (Phoenix):
+magpie changes over by itself. Export is off by default. Set the collector's
+base URL and optional headers, then enable **OTLP export**. **Export metrics**
+is separately off by default; enable it for a collector that accepts duration
+and token histograms. No restart is needed for saved settings. The export is
+the built-in plugin `otel` (Observability in Plugins › Built-in), which stays
+on while settings or the environment say to export.
 
 For `magpie serve`, environment variables override the saved preferences:
 
@@ -5881,7 +5889,14 @@ Traces include agent, provider, model, token counts (including cache and
 reasoning), HTTP status, timing, route ID, and the name of the gateway key the
 request came with (`magpie.gateway_key.name`, absent without a key; never the
 key's ID or secret). Attempts with the same route ID
-share a trace ID. Chat, Responses, Anthropic and Gemini gateway requests
+share a trace ID. With **Trace agent
+conversations** on, each span of a request also carries its conversation as
+`session.id`, so Phoenix's Sessions, Langfuse's and any backend that follows
+OpenTelemetry's name group a conversation's requests: the session ID the agent
+sends, or, for an agent that sends none (Antigravity's CLI), an ID magpie makes
+by hashing how the conversation opens, which holds none of its text. Without a
+session of its own, an SDK's or an unknown client's call and an agent's helper
+call (a title, a web search) have no `session.id`. Metrics never carry it. Chat, Responses, Anthropic and Gemini gateway requests
 also export a parent request span and child spans for every routing attempt,
 including unbilled failures, retries and fallbacks, so Langfuse can render a
 waterfall. A valid incoming W3C version-00 `traceparent` connects these spans
@@ -5908,7 +5923,8 @@ catalog prices are API-equivalent estimates, not subscription charges.
 
 Enable **Trace agent conversations** to instead export one trace per
 user interaction, grouping model calls and tool executions under an agent
-root. Conversation IDs group those traces into Langfuse sessions. Gateway traces
+root. Conversation IDs group those traces into sessions (`langfuse.session.id` and
+`session.id`). Gateway traces
 remain available until a visible local store covers that exact agent/session.
 For Codex and Pi, a readable session header establishes readiness without
 waiting for a model/tool span. The first request checks a header bounded to

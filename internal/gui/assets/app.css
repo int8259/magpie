@@ -1925,6 +1925,8 @@ body.masked :hover > .acct-eye, body.masked .pq-card:hover .acct-eye, body.maske
 .row.us-bars > :is(.us-more, .us-unhide) { grid-column: 6; margin: 0; }
 /* where a pointer hovers, the actions show over the bar's end, as before */
 @media (hover: hover) { .row.us-bars > .us-more { grid-column: 3; justify-self: end; } }
+/* where a hidden row's Unhide has no column it is under the name (lineUpBars) */
+.us-under .row.us-bars > .us-unhide { grid-area: 2 / 2; justify-self: start; margin: -8px 0 0 -7px; }
 /* the rows under Other are indented: their name's column gives it back */
 .us-folded > .row.us-bars { --us-who: 168px; }
 /* a list with no room for a bar beside the name, and magpie web on a
@@ -2010,7 +2012,7 @@ body.masked :hover > .acct-eye, body.masked .pq-card:hover .acct-eye, body.maske
 /* not the tile's label: .kpi span is its small capitals */
 .kpi small.parts > span { margin-top: 0; font: inherit; letter-spacing: normal; text-transform: none; color: inherit; }
 .led-strip .led-jump { text-align: start; font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
-.led-strip .led-jump.bad { color: var(--red); }
+.led-strip .led-jump.led-failed { color: var(--red); }
 .led-strip .led-jump:hover, .led-strip .led-jump.on { text-decoration-style: solid; }
 .led-strip .meter { height: var(--px5); margin-top: 8px; border-radius: 3px; background: var(--pill); overflow: hidden; }
 .led-strip .meter i { display: block; height: 100%; border-radius: 3px; background: var(--green); }
@@ -3915,7 +3917,7 @@ body.panel .row.provider.pv-added::before { border-radius: 10px; }
 @media (hover: hover) { #view-settings .update-auto-row .name .as-tip { display: inline-flex; } }
 .editor .accts .auto-switch :is(.sign-in-moves, .as-wait) { line-height: 1.5; color: var(--fg-2); }
 .editor .accts .auto-switch .as-keep { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--fg-2); }
-.editor .accts .auto-switch .keep-as { max-width: 240px; }
+.editor .accts .auto-switch :is(.keep-as, .next-by) { max-width: 240px; }
 .editor .accts .pi-pool .chips { display: flex; flex-wrap: wrap; gap: 5px; }
 .editor .accts .pi-pool .chip { height: 24px; padding: 0 9px; font-size: 11.5px; }
 .editor .accts .pi-pool .chip.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
@@ -6288,6 +6290,18 @@ body.window.mac .modal-grip { top: calc(-1 * var(--grip-h)); }
 }
 .modal .editor.framed > .ehead, .modal .editor.framed > .bar { flex: none; min-height: 48px; margin: 0; padding: 0 18px; }
 .modal .editor.framed > .ehead { border-bottom: 1px solid var(--line-2); }
+/* a provider's head where it is narrow (jimlee0824v2 on X, a phone's
+   folded screen): its name and its switch are one line, its plan and its
+   site the next. On one line the plan wrapped word by word in what was left
+   of it and the switch ran off the side. The .grow between them breaks it. */
+@media (max-width: 640px) {
+  .editor.roomy:not(.lib-editor) > .ehead { flex-wrap: wrap; row-gap: 0; align-content: center; padding-block: 8px; }
+  .editor.roomy:not(.lib-editor) > .ehead > b { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+  .editor.roomy:not(.lib-editor) > .ehead > :is(.ic, .pswitch) { flex: none; }
+  .editor.roomy:not(.lib-editor) > .ehead > .grow { order: 1; flex: 1 0 100%; }
+  .editor.roomy:not(.lib-editor) > .ehead > :is(.note, .site) { order: 2; min-width: 0; }
+  .editor.roomy:not(.lib-editor) > .ehead > .note { flex: 1 1 0; }
+}
 .modal .editor.framed > .bar { border-top: 1px solid var(--line-2); }
 .modal .editor.framed > .editor-error { flex: none; padding: 8px 18px; border-top: 1px solid var(--line-2); }
 /* what's new after an update: each release's notes, one under another,
