@@ -1354,13 +1354,14 @@ body.panel .row.pref.flash { border-radius: 10px; }
 .qt-id .ic { width: 15px; height: 15px; flex: none; }
 .qt-id b { font-weight: calc(600 + var(--ui-shift, 0)); white-space: nowrap; }
 .qt .plan { display: block; margin: 2px 0 0 21px; font-size: 10.5px; color: var(--muted); text-transform: capitalize; white-space: nowrap; }
-.qt .qt-acct { min-width: 120px; max-width: 220px; color: var(--fg-2); }
+.qt .qt-acct { min-width: 120px; max-width: 240px; color: var(--fg-2); }
 .qt .subscription-account { margin: 0; font-size: 12px; }
 .qt .qt-acct .quota-of, .qt .qt-acct .quota-seat { color: var(--muted); }
 /* the name over its account, seat and shared keys, a line each with the
    cell's whole width (normalcoder_ on X: side by side, a long one was cut);
-   the eye stays on the first line */
-.qt .qt-acct .subscription-account { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 4px; row-gap: 1px; }
+   the eye stays on the first line. The column is as wide as they need, up
+   to the cell's most: a narrow window's table scrolls instead (#11467) */
+.qt .qt-acct .subscription-account { width: max-content; min-width: 100%; max-width: 220px; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 4px; row-gap: 1px; }
 .qt .qt-acct .subscription-account > * { grid-column: 1; }
 .qt .qt-acct .subscription-account > .acct-eye { grid-column: 2; grid-row: 1; }
 .qt-win { display: grid; gap: 4px; }
@@ -4216,6 +4217,9 @@ body.masked .acc .plan.mono { background: transparent; padding-inline: 4px; }
 @supports not selector(:focus-visible) {
   .accts.keys .acc > :is(.alane, .acap, .aspend, .abal):not(.set):not(.open):not(:focus) { padding: 0; box-shadow: none; background: none; }
 }
+/* opened or focused, one gets its edge outside the room it had: the row
+   isn't laid out again and the pill stays under the pointer (#11289) */
+.accts.keys .acc > :is(.alane, .acap, .aspend, .abal):not(.set):is(.open, :focus-visible) { margin-inline: -7px; }
 .accts.keys .acc > .key-acts { flex: none; display: flex; align-items: center; gap: 9px; margin-left: auto; }
 /* grants of credit that expire, several on a key: the pill wraps at its
    amounts rather than run past the row */
@@ -5862,6 +5866,9 @@ textarea.words { height: auto; padding: 4px 9px; line-height: 1.45; resize: vert
 .row.pref .compact-at .segs { margin-left: 0; }
 .compact-held, .compact-own { font-size: 11.5px; user-select: text; -webkit-user-select: text; line-height: 1.4; color: var(--fg-2); margin-top: 6px; text-align: right; overflow-wrap: anywhere; }
 .compact-held button.text, .compact-own button.text { font-size: inherit; margin-left: 0.3em; }
+#codexAsyncRow .compact-own { text-align: left; }
+/* no taller than its line, or the wrapped words stand apart */
+.codex-async-at button.text { color: var(--fg); line-height: inherit; margin-block: calc(-3px - var(--trim, 0px)); }
 input.words.compact-num { flex: none; width: 76px; font-variant-numeric: tabular-nums; }
 /* an agent's sheet: its own Long conversations row stands for every
    agent's, which stays in Settings for when no agent holds it */
@@ -6416,6 +6423,7 @@ body.panel .modal { padding: 16px 12px; }
   body.web .foot .status { min-width: 0; overflow-wrap: anywhere; }
   body.web .row-head { height: auto; min-height: 40px; flex-wrap: wrap; gap: 4px; }
   body.web .text, body.web .field, body.web .copy { min-height: 44px; }
+  body.web .codex-async-at button.text { margin-block: calc((1.4em - 44px) / 2); }
   body.web .wb-checkin .ci-days { min-height: 44px; }
   /* A choice of options is drawn at iOS's segmented height, 32px, and
      taken at a finger's 44: its options drawn 44px tall made every strip
