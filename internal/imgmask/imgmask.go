@@ -43,6 +43,7 @@ import (
 	"golang.org/x/image/math/fixed"
 	"golang.org/x/image/webp"
 
+	"github.com/yetone/magpie/internal/pixroom"
 	"github.com/yetone/magpie/internal/redact"
 )
 
@@ -56,8 +57,11 @@ type Word struct {
 	// Box, left to right: len(Text's runes)+1 x positions, from Box's left
 	// edge to its right; nil from a reader that tells only a word's box
 	// (Vision, Windows OCR, Tesseract), whose characters' places are then
-	// guessed (guessEdges)
+	// guessed (guessEdges). A turned word's are along the way it runs: y
+	// positions down or up, or x positions right to left
 	Edges []int
+	// Turn is the way its characters run
+	Turn Turn
 }
 
 // Line is a line of words, in reading order.
@@ -128,66 +132,24 @@ func System() string {
 // busy holds the images read at once.
 var busy = make(chan struct{}, 2)
 
-// The images decoded at once hold 512 MB at most between them, in pixelUnit
-// pieces: an image takes its pieces (holds) before it is decoded and gives
-// them back once it is masked. A PNG of one colour is a few KB however
-// many pixels it says it has, and a request's images are masked side by
-// side: 100 of 4096×4096, 290 KB together, were all decoded and held until
-// their turn to be read came, 1.6 GB.
-const pixelUnit = 8 << 20
-
-var (
-	pixelRoom = make(chan struct{}, 512<<20/pixelUnit)
-	pixelTurn = make(chan struct{}, 1) // held by the one taking its pieces, so two never wait for each other's
-)
-
-// roomFor takes room for n bytes, all there is for an image larger than
-// that, waiting for it while ctx lives; free gives it back.
-func roomFor(ctx context.Context, n int) (free func(), err error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	select {
-	case pixelTurn <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	defer func() { <-pixelTurn }()
-	had := 0
-	free = sync.OnceFunc(func() {
-		for range had {
-			<-pixelRoom
-		}
-	})
-	for range min(max((n+pixelUnit-1)/pixelUnit, 1), cap(pixelRoom)) {
-		select {
-		case pixelRoom <- struct{}{}:
-			had++
-		case <-ctx.Done():
-			free()
-			return nil, ctx.Err()
-		}
-	}
-	return free, nil
-}
+// pixels is the memory the images decoded at once share: an image takes its
+// part (holds) before it is decoded and gives it back once it is masked. A
+// PNG of one colour is a few KB however many pixels it says it has, and a
+// request's images are masked side by side: 100 of 4096×4096, 290 KB
+// together, were all decoded and held until their turn to be read came,
+// 1.6 GB.
+var pixels = pixroom.New(512 << 20)
 
 // holds is about what the image b, of header cfg, takes while it is
 // masked: its pixels as its decoder keeps them, and once more as the
-// readers take them (rgba) or as they are painted over (cover).
-func holds(cfg image.Config, format string, b []byte) int {
-	each := 4
-	switch _, indexed := cfg.ColorModel.(color.Palette); {
-	case indexed || cfg.ColorModel == color.GrayModel:
-		each = 1
-	case cfg.ColorModel == color.Gray16Model:
-		each = 2
-	case cfg.ColorModel == color.RGBA64Model || cfg.ColorModel == color.NRGBA64Model:
-		each = 8
+// readers take them (rgba) or as they are painted over (cover); and a third
+// time while they are turned as its EXIF data says (upright).
+func holds(p packed) int {
+	n := pixroom.Holds(p.cfg, p.format, p.b) + p.cfg.Width*p.cfg.Height*max(pixroom.PixelBytes(p.cfg), 4)
+	if p.lies != 1 {
+		n += p.cfg.Width * p.cfg.Height * 4
 	}
-	if each += max(each, 4); format == "jpeg" && bytes.Contains(b, []byte{0xff, 0xc2}) {
-		each += 12 // a progressive one's coefficients, kept to its last scan
-	}
-	return cfg.Width*cfg.Height*each + len(b)
+	return n
 }
 
 // Mask is the image of media type typ in base64 data with the values o
@@ -233,7 +195,7 @@ func MaskContext(ctx context.Context, typ, data string, o redact.Options) Result
 		return r
 	}
 	if dp == nil {
-		img, err := decodeHeld(ctx, data)
+		img, err := decodeHeld(ctx, data, nil)
 		if err != nil {
 			r.Unread = err
 			return r
@@ -262,13 +224,18 @@ type decoded struct {
 }
 
 // decodeHeld is the image in base64 data, decoded once there is room for
-// it: its free gives the room back.
-func decodeHeld(ctx context.Context, data string) (d decoded, err error) {
+// it, and for e to read it (nil: it was read): its free gives the room
+// back.
+func decodeHeld(ctx context.Context, data string, e Engine) (d decoded, err error) {
 	p, err := unpack(data)
 	if err != nil {
 		return decoded{}, err
 	}
-	free, err := roomFor(ctx, holds(p.cfg, p.format, p.b))
+	n := holds(p)
+	if t, ok := e.(interface{ turnsCopies() }); ok && t != nil {
+		n += p.cfg.Width * p.cfg.Height * 4 // everyWay
+	}
+	free, err := pixels.Take(ctx, n)
 	if err != nil {
 		return decoded{}, err
 	}
@@ -289,6 +256,7 @@ type packed struct {
 	b      []byte
 	format string
 	cfg    image.Config
+	lies   int // how its pixels lie (orientationOf)
 }
 
 // unpack is the image in base64 data, one of a format and a size read
@@ -315,10 +283,12 @@ func unpack(data string) (packed, error) {
 	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > MaxPixels {
 		return packed{}, fmt.Errorf("it is %d×%d, larger than an image read here", cfg.Width, cfg.Height)
 	}
-	return packed{b, format, cfg}, nil
+	return packed{b, format, cfg, orientationOf(b, format)}, nil
 }
 
-// decode is p decoded.
+// decode is p decoded, turned as it is meant to be seen: a photo is read
+// so, and goes so once something in it is covered, since what encodes it
+// then writes no EXIF data for whoever gets it to turn it by.
 func (p packed) decode() (decoded, error) {
 	b, format, cfg := p.b, p.format, p.cfg
 	var img image.Image
@@ -356,6 +326,9 @@ func (p packed) decode() (decoded, error) {
 	}
 	if err != nil {
 		return decoded{}, fmt.Errorf("its %s can't be read: %w", format, err)
+	}
+	if p.lies != 1 {
+		img = upright(rgba(img), p.lies)
 	}
 	return decoded{img: img, format: format}, nil
 }
@@ -440,7 +413,7 @@ func rgba(img image.Image) *image.RGBA {
 // read is the lines e reads in the image in data, and the image decoded,
 // in its room until its free is called.
 func read(ctx context.Context, e Engine, data string) (lines []Line, _ decoded, err error) {
-	img, err := decodeHeld(ctx, data)
+	img, err := decodeHeld(ctx, data, e)
 	if err != nil {
 		return nil, decoded{}, err
 	}
@@ -463,7 +436,7 @@ func read(ctx context.Context, e Engine, data string) (lines []Line, _ decoded, 
 		return nil, decoded{}, fmt.Errorf("%s couldn't read it: %w", e.Name(), err)
 	}
 	done = true
-	return lines, img, nil
+	return inOrder(lines), img, nil
 }
 
 // at is where a word is in textOf's text, and which it is.
@@ -558,7 +531,10 @@ const pad = 0.2
 // patch is a box to paint over, and the text drawn in it: the
 // placeholder its value goes as, or "" for a box with none (the other
 // lines of a value written over several).
+//
+// Its places are as way.Up has them.
 type patch struct {
+	way   Turn // the way its value's characters run
 	box   image.Rectangle
 	label string
 	// lo and hi are the edges of the words to the left and right of box
@@ -581,15 +557,15 @@ func patchesOf(lines []Line, pos []at, text string, p redact.Place) []patch {
 		if w.start >= p.End || w.end <= p.Start {
 			continue
 		}
-		word := lines[w.line][w.word]
+		word := lines[w.line][w.word].up()
 		r := word.part(text[w.start:w.end], max(p.Start, w.start)-w.start, min(p.End, w.end)-w.start)
 		if r.Empty() {
 			continue
 		}
 		guessed := word.guessed(text[w.start:w.end])
-		if w.line != line {
+		if w.line != line || word.Turn != out[len(out)-1].way {
 			line = w.line
-			out = append(out, patch{box: r, guessLo: guessed && p.Start > w.start})
+			out = append(out, patch{way: word.Turn, box: r, guessLo: guessed && p.Start > w.start})
 		}
 		q := &out[len(out)-1]
 		q.box = q.box.Union(r)
@@ -598,7 +574,7 @@ func patchesOf(lines []Line, pos []at, text string, p redact.Place) []patch {
 	widest := 0
 	for i := range out {
 		q := &out[i]
-		q.lo, q.hi = room(lines, q.box)
+		q.lo, q.hi = room(lines, q.way, q.box)
 		if q.box.Dx() > out[widest].box.Dx() {
 			widest = i
 		}
@@ -609,18 +585,18 @@ func patchesOf(lines []Line, pos []at, text string, p redact.Place) []patch {
 	return out
 }
 
-// room is how far box may be widened to the left (lo) and to the right
-// (hi) with no word beside it on its line covered: to the nearest word's
-// edge on each side, the rest of a word the value is part of
-// (OPENAI_API_KEY= before a key) holding it at its own edge, and as far
-// as the image goes where no word is. A word of another line counts when
-// it is level with box: a card's or a table's columns are read as lines
-// of their own.
-func room(lines []Line, box image.Rectangle) (lo, hi int) {
+// room is how far box, as way.Up has it, may be widened to the left (lo)
+// and to the right (hi) with no word beside it on its line covered: to the
+// nearest word's edge on each side, the rest of a word the value is part of
+// (OPENAI_API_KEY= before a key) holding it at its own edge, and as far as
+// the image goes where no word is. A word of another line counts when it is
+// level with box: a card's or a table's columns are read as lines of their
+// own.
+func room(lines []Line, way Turn, box image.Rectangle) (lo, hi int) {
 	lo, hi = math.MinInt32, math.MaxInt32
 	for _, l := range lines {
 		for _, w := range l {
-			b := w.Box
+			b := way.Up(w.Box)
 			if mid := (b.Min.Y + b.Max.Y) / 2; mid < box.Min.Y || mid >= box.Max.Y {
 				if mid = (box.Min.Y + box.Max.Y) / 2; mid < b.Min.Y || mid >= b.Max.Y {
 					continue
@@ -763,7 +739,11 @@ func cover(img decoded, boxes []patch) (t string, out []byte, err error) {
 	}
 	for i, p := range boxes {
 		if p.label != "" {
-			label(m, labels[i], p.label, paper)
+			r := labels[i]
+			if p.way != 0 {
+				r = p.way.Up(r.Sub(b.Min)).Add(p.way.Shift(b.Size()))
+			}
+			label(seen(m, p.way).(draw.Image), r, p.label, paper)
 		}
 	}
 	var w bytes.Buffer
@@ -787,6 +767,12 @@ func cover(img decoded, boxes []patch) (t string, out []byte, err error) {
 // less than it is without that.
 func painted(img image.Image, p patch) image.Rectangle {
 	b := img.Bounds()
+	if way := p.way; way != 0 { // as it is seen turned
+		s := way.Shift(b.Size())
+		p.way, p.box = 0, p.box.Add(s)
+		p.lo, p.hi = p.lo+s.X, min(p.hi, math.MaxInt32-s.X)+s.X
+		return way.Down(painted(seen(img, way), p).Sub(s)).Add(b.Min)
+	}
 	grow := max(2, int(float64(p.box.Dy())*pad+0.5))
 	r := p.box.Inset(-grow)
 	if p.label != "" {
@@ -1106,6 +1092,7 @@ func outKey(sum [32]byte, boxes []patch) [32]byte {
 	for _, p := range boxes {
 		r := p.box
 		fmt.Fprintf(h, "%d,%d,%d,%d,%q,%d,%d,%t,%t;", r.Min.X, r.Min.Y, r.Max.X, r.Max.Y, p.label, p.lo, p.hi, p.guessLo, p.guessHi)
+		h.Write([]byte{byte(p.way)})
 	}
 	var k [32]byte
 	h.Sum(k[:0])
