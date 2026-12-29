@@ -2416,6 +2416,11 @@ function connectPanel(a, { fields, fieldBtn }) {
       // and the next line lay over the button
       parts.unshift(w, line(keepChatGPT(a), alwaysMagpie(a)));
     }
+    // Always magpie pressed there: the notice is gone, so where it stood
+    // says what it is on now, with the way back (Wangalan167673 on X)
+    else if (a.fields.find((f) => f.key === "login")?.value === "gateway") {
+      parts.unshift(line(t("{agent} stays on magpie: nothing switches at the limit or the reset.", { agent: a.name })), line(loginButton(a, t("ChatGPT, magpie at the limit"), "switch")));
+    }
     if (a.appBack) {
       const w = line(el("span", "ag-dot"), el("span", "", appBackSaid(a)));
       w.classList.add("ag-warn", "ag-app-back");
@@ -13666,33 +13671,6 @@ async function startImport(agent, accessOnly = false) {
   document.querySelector(".signing.import textarea")?.focus();
 }
 
-// the readings in: the open editor's accounts drawn again, not the page
-// and the editor around them (#5310); the focus kept on the same control
-// of the same account (by its first class: a refresh pressed is busy), as
-// the readings add controls before it. A question asked over the editor
-// (confirmAsk: Codex's Sign out, a reset) is left up: both ways out of it
-// draw the editor, with the readings, again (#3943)
-function redrawAccounts(agent) {
-  const p = provById(editing);
-  if (p?.account?.agent !== agent || confirmAsk?.isConnected || $(".editor .rename-in, .editor input:focus, .signing.import textarea:focus")) return;
-  const old = !accountArranging && !providerArranging && $("#modal:not(.out) .editor .accts:not(.keys)");
-  if (!old) return renderProviders(true);
-  const f = document.activeElement, id = old.contains(f) && f.closest(".acc")?.dataset.accountId;
-  const same = (l) => [...(l.querySelector(`[data-account-id="${CSS.escape(id)}"]`)?.getElementsByTagName(f.tagName) || [])].filter((x) => x.classList[0] == f.classList[0]);
-  const at = id ? same(old).indexOf(f) : -1, list = renderAccounts(p.account, p), body = old.closest(".ebody"), top = body?.scrollTop;
-  // one still to come keeps its bars: the loading bird may be on them
-  window.skelKeep?.(old, list);
-  old.replaceWith(list);
-  // the place kept, as a full draw keeps it: the focus taken out moved it (scroll anchoring)
-  if (body) body.scrollTop = top;
-  fieldInputs(list.parentElement.previousElementSibling, list);
-  // given back, not pressed: what was pressed stays held where it was
-  modalRefocus = true;
-  same(list)[at]?.focus(NO_SCROLL);
-  modalRefocus = false;
-  holdModal();
-}
-
 // quotaError says why an allowance can't be read, the raw error in the tooltip.
 // SIGN_IN_GONE: a read saying the sign-in is gone (signInGone)
 const SIGN_IN_GONE = /sign-in has (expired|lapsed)|sign in again/i;
@@ -15687,7 +15665,13 @@ let quotaHist = []; // each account's windows over time, for the curves (#651)
 // that read last comes back at once, however soon again (?open=1, usage.go).
 const QUOTAS_OPEN_GAP = 30e3;
 let quotasAskedAt = -Infinity;
+// usageOff: the Usage page's Refresh every is Off (renderUsageEvery keeps
+// it), so allowances are read when the reader presses a refresh and at no
+// other time: what the page shows by itself is what was read last
+// (?kept=1, usage.go), in the window and the tray panel (VIDDsys39 on X).
+const usageOff = () => { try { return localStorage.getItem("magpie.usageEvery") === "0"; } catch { return false; } };
 function quotasOpened() {
+  if (usageOff()) return loadQuotas();
   const bg = mode === "panel" && state?.settings?.quotaEvery && state.settings.quotaReads !== "asked";
   return loadQuotas(bg ? "open" : performance.now() - quotasAskedAt >= QUOTAS_OPEN_GAP);
 }
@@ -15715,7 +15699,7 @@ function loadQuotas(asked, again) {
       // the curves come on their own: the allowances now never wait for
       // them (a remote magpie's history can take seconds; #3192)
       loadQuotaHist();
-      return api("usage/quotas" + (asked ? "?asked=1" + (asked === "all" ? "&all=1" : asked === "open" ? "&open=1" : "") : ""), undefined, (h) => { reading = h.get("X-Magpie-Reading") === "1"; });
+      return api("usage/quotas" + (asked ? "?asked=1" + ({ all: "&all=1", open: "&open=1" }[asked] || "") : usageOff() ? "?kept=1" : ""), undefined, (h) => { reading = h.get("X-Magpie-Reading") === "1"; });
     })
     .then((q) => {
       // an answer that isn't a list of cards is a read that failed: what

@@ -445,7 +445,11 @@ var (
 	// "rate_limit_error" for its type, every such 429 was, and rested a
 	// quarter of an hour rather than a minute (#153).
 	// "Frequency limit" is the English of 频率 (zoecats on Discord).
-	rateWords = lazyre.New(`(?i)rate.?limit|frequency.?limit|too many requests|per.?(second|sec|minute|min)\b|\b[rt]pm\b|频率|太频繁|过于频繁|速率`)
+	// A rate said exceeded, with no "limit" beside the word, is one too:
+	// DevEco's "New session request rate exceeded. Please retry later …"
+	// is typed UserSessionLimitExceeded, and usedUpWords' "exceeded.*limit"
+	// ran from the message into the type (plugins#3109).
+	rateWords = lazyre.New(`(?i)rate.?limit|\brate (?:is |was |has been )?exceeded|exceed(?:ed|s|ing)? (?:the |your )?(?:\w+ ){0,2}rate\b|frequency.?limit|too many requests|per.?(second|sec|minute|min)\b|\b[rt]pm\b|频率|太频繁|过于频繁|速率`)
 	// concurrentWords: an upstream's refusal for too many requests in flight
 	// at once, not a plan's usage window spent. Kimi Code answers 403
 	// access_terminated_error "You've reached your concurrent request limit.
@@ -4523,6 +4527,9 @@ func weighRouted(p *provider.Provider, cs []candidate, model string, from provid
 	// told: the Routing page shows it (#1016)
 	known := map[string]map[string]provider.Allowance{}
 	var remoteFree map[allowanceKey]bool
+	// when a free model's own tokens are lost (Allowance.FreeEnds), for a
+	// routing that spends free quota by it (ByPlan)
+	var freeEnds map[allowanceKey]time.Time
 	now := time.Now()
 	wg.lefts = map[allowanceKey]left{}
 	for i := range cs {
@@ -4548,6 +4555,12 @@ func weighRouted(p *provider.Provider, cs []candidate, model string, from provid
 				known[ag] = allowances(ag)
 			}
 			a, ok = known[ag][c.p.Account.User]
+		}
+		if t := a.FreeEnds(m, now); ok && !t.IsZero() {
+			if freeEnds == nil {
+				freeEnds = map[allowanceKey]time.Time{}
+			}
+			freeEnds[c.allowanceKey()] = t
 		}
 		if ok && a.Applies(m) {
 			u, r := a.For(m, now)
@@ -4648,6 +4661,12 @@ func weighRouted(p *provider.Provider, cs []candidate, model string, from provid
 			seats[i].FreePlan = c.p.Account != nil && provider.FreePlan(c.p.Account.Plan) || wg.lefts[c.allowanceKey()].freePlan || remoteFree[c.allowanceKey()]
 			if seats[i].FreePlan {
 				wg.free[c.rest] = true
+			}
+			// a model that costs nothing there spends no credits: what it
+			// loses first is its own free tokens, where the account's
+			// plugin says when those end (Allowance.FreeEnds)
+			if t := freeEnds[c.allowanceKey()]; seats[i].Free && !t.IsZero() {
+				seats[i].Lost, seats[i].Lapse = t, time.Time{}
 			}
 			// and a paid one's too where its price is weighed with it
 			// (Free, then cheapest: of two alike, the soonest lost first)

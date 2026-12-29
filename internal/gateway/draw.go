@@ -199,9 +199,23 @@ func drawsModel(p provider.Provider, model string) bool {
 	return slices.ContainsFunc(Drawers(p), func(m catalog.Model) bool { return m.ID == id })
 }
 
+// drawingRank is bareMediaRank of p's image model.
+func drawingRank(p provider.Provider, model string) int {
+	_, listed, _ := strings.Cut(ListedDrawer(p.ID+"/"+model), "/")
+	return bareMediaRank(p, model, p.DrawerHidden(listed))
+}
+
 // resolveDrawing is the provider that draws with id, an image model or a
 // routing group with one, and its own name of it. barred are the providers
 // the agent asking may not use (barredFor).
+//
+// A bare name resolves to a matching routing group with a drawing member
+// first, as chat routing prefers a group of that name. Otherwise enabled
+// providers that list the drawer openly come before unlisted, unticked
+// (HiddenDrawers), disabled, and barred ones so a provider kept unlisted or
+// unticked for images does not hijack a bare name served openly elsewhere,
+// while a hidden or disabled model still resolves when no open provider
+// serves it.
 func resolveDrawing(id string, barred ...string) (provider.Provider, string, bool) {
 	if provider.IsGroupRef(id) {
 		// its first member that draws: a group of image models only
@@ -227,19 +241,50 @@ func resolveDrawing(id string, barred ...string) (provider.Provider, string, boo
 		}
 		return provider.Resolve(id)
 	}
-	// those kept from the agent asking come last: another with the same
-	// model draws it for them, and with none the refusal says why
+	if gid, ok := provider.GroupFor(id); ok {
+		if g, ms, ok := drawingMembers(gid); ok && !g.Auto {
+			var fallback *provider.Member
+			for i := range ms {
+				m := &ms[i]
+				if !drawsModel(m.Provider, m.Model) {
+					continue
+				}
+				if !slices.Contains(barred, m.Provider.ID) {
+					return m.Provider, m.Model, true
+				}
+				if fallback == nil {
+					fallback = m
+				}
+			}
+			if fallback != nil {
+				return fallback.Provider, fallback.Model, true
+			}
+		}
+	}
 	all := provider.All()
-	slices.SortStableFunc(all, func(a, b provider.Provider) int {
-		return boolInt(slices.Contains(barred, a.ID)) - boolInt(slices.Contains(barred, b.ID))
-	})
+	var best provider.Provider
+	bestModel := ""
+	bestRank := bareMediaRankNone
+	consider := func(p provider.Provider, model string) bool {
+		rank := drawingRank(p, model)
+		if slices.Contains(barred, p.ID) {
+			rank = bareMediaRankBarred
+		}
+		if rank < bestRank {
+			best, bestModel, bestRank = p, model, rank
+		}
+		return bestRank == bareMediaRankOpen
+	}
 	for _, p := range all {
 		if !p.On() || p.DecideOnly() {
 			continue
 		}
 		for _, m := range Drawers(p) {
 			if m.ID == id {
-				return p, m.ID, true
+				if consider(p, m.ID) {
+					return best, bestModel, true
+				}
+				break
 			}
 		}
 	}
@@ -247,8 +292,13 @@ func resolveDrawing(id string, barred ...string) (provider.Provider, string, boo
 	// (grok-imagine-image-2.0, #1857): its vendor draws it, or says why not
 	for _, p := range all {
 		if p.On() && !p.DecideOnly() && drawsFamily(p, id) {
-			return p, drawnAs(p, id), true
+			if consider(p, drawnAs(p, id)) {
+				return best, bestModel, true
+			}
 		}
+	}
+	if bestRank < bareMediaRankNone {
+		return best, bestModel, true
 	}
 	return provider.Resolve(id)
 }
@@ -727,6 +777,25 @@ type picture struct {
 	URL  string // an image the vendor keeps, when it gave no bytes
 }
 
+// pictureTyped is the picture data is, by the media type someone else says it
+// has (typeSaid).
+func pictureTyped(said string, data []byte) picture {
+	return picture{Mime: typeSaid(said, data), Data: data}
+}
+
+// typeSaid is the media type a caller or a vendor says data has, as one type
+// in lower case and nothing after it; where it says none, or something that
+// is no type, what the bytes are. The words go into a form's part, which
+// writes them as they are, line breaks too, and into a Content-Type on the
+// gateway's own address, where a browser reads "image/SVG+xml" as SVG and
+// "image/png, text/html" as a page.
+func typeSaid(said string, data []byte) string {
+	if mt, _, _ := mime.ParseMediaType(said); mt != "" && mt != "application/octet-stream" {
+		return mt
+	}
+	return http.DetectContentType(data)
+}
+
 func (p picture) dataURL() string {
 	if p.URL != "" {
 		return p.URL
@@ -871,7 +940,7 @@ func (s *Server) imagesIn(edit bool, format func(r *http.Request, model string) 
 		}
 		who := callerOf(r)
 		call := Call{Time: start, From: provider.Chat, Agent: who.agent, Via: who.via, Model: d.Model, headers: headerLogOf(r.Context())}
-		usage.Saw(agentOf(r))
+		sawAgent(agentOf(r))
 		// every fail is before any provider is asked: magpie's own refusal
 		fail := func(code int, msg string) {
 			call.Status, call.Error, call.Millis = code, msg, time.Since(start).Milliseconds()
@@ -1092,13 +1161,17 @@ func (s *Server) imagesIn(edit bool, format func(r *http.Request, model string) 
 // goes by (provider.GroupFor) that resolved to one of its members. Any
 // other names a model on its own.
 func drawingGroup(asked string, p provider.Provider, model string) (provider.Group, []provider.Member, bool) {
-	return groupToMake(asked, p, model, drawingMembers)
+	return groupToMake(asked, p, model, drawingMembers, drawingRank)
 }
 
 // groupToMake is drawingGroup with the group's members found by find:
 // a drawing's take its image models in (drawingMembers), a video's are
 // FindGroup's.
-func groupToMake(asked string, p provider.Provider, model string, find func(ref string) (provider.Group, []provider.Member, bool)) (provider.Group, []provider.Member, bool) {
+//
+// An auto group is of whoever lists the name, so for a bare name it keeps
+// the members as open (rank) as the one the name resolved to: they take the
+// call when that one fails, an unlisted or unticked one doesn't.
+func groupToMake(asked string, p provider.Provider, model string, find func(ref string) (provider.Group, []provider.Member, bool), rank func(p provider.Provider, model string) int) (provider.Group, []provider.Member, bool) {
 	ref := asked
 	if !provider.IsGroupRef(ref) {
 		gid, ok := provider.GroupFor(ref)
@@ -1110,6 +1183,10 @@ func groupToMake(asked string, p provider.Provider, model string, find func(ref 
 	g, ms, ok := find(ref)
 	if !ok || len(ms) == 0 {
 		return provider.Group{}, nil, false
+	}
+	if ref != asked && g.Auto {
+		own := rank(p, model)
+		ms = slices.DeleteFunc(slices.Clone(ms), func(m provider.Member) bool { return rank(m.Provider, m.Model) > own })
 	}
 	if ref != asked && !slices.ContainsFunc(ms, func(m provider.Member) bool { return m.Provider.ID == p.ID && m.Model == model }) {
 		return provider.Group{}, nil, false
@@ -1351,7 +1428,7 @@ func pictureOf(src string) (picture, error) {
 		if err != nil {
 			return picture{}, fmt.Errorf("an image's data: URL isn't base64: %v", err)
 		}
-		return picture{Mime: strings.TrimSuffix(meta, ";base64"), Data: b}, nil
+		return pictureTyped(strings.TrimSuffix(meta, ";base64"), b), nil
 	}
 	if strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") {
 		return picture{URL: src}, nil
@@ -1369,11 +1446,7 @@ func readPart(fh *multipart.FileHeader) (picture, error) {
 	if err != nil {
 		return picture{}, err
 	}
-	mt := fh.Header.Get("Content-Type")
-	if mt == "" || mt == "application/octet-stream" {
-		mt = http.DetectContentType(b)
-	}
-	return picture{Mime: mt, Data: b}, nil
+	return pictureTyped(fh.Header.Get("Content-Type"), b), nil
 }
 
 // drawVia is the API a model draws on at a provider.
@@ -2332,11 +2405,7 @@ func readImagesAnswer(p provider.Provider, url string, b []byte, code int) (draw
 			if err != nil {
 				return drawn{}, 502, fmt.Errorf("%s's image isn't base64: %v", p.Name, err)
 			}
-			mime := e.MediaType
-			if mime == "" {
-				mime = http.DetectContentType(data)
-			}
-			out.Images = append(out.Images, picture{Mime: mime, Data: data})
+			out.Images = append(out.Images, pictureTyped(e.MediaType, data))
 		} else if e.URL != "" {
 			out.Images = append(out.Images, picture{URL: e.URL})
 		}
@@ -2715,7 +2784,7 @@ func (s *Server) drawGemini(ctx context.Context, p provider.Provider, model stri
 					if err != nil {
 						return out, 502, fmt.Errorf("%s's image isn't base64: %v", p.Name, err)
 					}
-					out.Images = append(out.Images, picture{Mime: part.InlineData.MimeType, Data: data})
+					out.Images = append(out.Images, pictureTyped(part.InlineData.MimeType, data))
 				case part.Text != "" && !part.Thought:
 					out.Text = said.add(out.Text, "", part.Text)
 				}
@@ -2773,7 +2842,7 @@ func (s *Server) drawCodeAssist(ctx context.Context, p provider.Provider, model 
 					failed = fmt.Sprintf("%s's image isn't base64: %v", p.Name, err)
 					continue
 				}
-				out.Images = append(out.Images, picture{Mime: cmp.Or(ev.Name, "image/png"), Data: data})
+				out.Images = append(out.Images, pictureTyped(cmp.Or(ev.Name, "image/png"), data))
 			case KText:
 				out.Text = said.add(out.Text, "", ev.Text)
 			case KUsage:

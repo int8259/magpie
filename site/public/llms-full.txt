@@ -10158,7 +10158,7 @@ magpie codex fireworks-nexus/auto
 magpie claude fireworks-nexus/auto
 ```
 
-Pro and Team take only `auto`, Nexus Auto, and refuse an open model named directly with a 403, so `auto` is the preset's list. An Enterprise account's open models are typed in by id among the provider's models.
+Pro and Team take only `auto`, Nexus Auto, and refuse an open model named directly with a 403, unless the plan lets you choose a model. magpie asks Fireworks which it is: a key that may choose lists the open models for coding beside `auto`, with their Ultra-fast, Fast and Flex modes as models of their own, and any other lists `auto` alone. Spot isn't listed, as Fireworks keeps it to Tier 3+ and Enterprise accounts; if yours is one, type its id in among the provider's models.
 
 ## Claude and GPT in Nexus
 
@@ -10185,11 +10185,11 @@ Yes. The fireworks preset takes a Fireworks API key and asks Chat Completions at
 
 ### How is Fireworks Nexus different from Fireworks?
 
-Nexus is an account and plan of its own, with keys made at nexus.fireworks.ai. Its endpoints speak Chat, Responses and Messages, Nexus Auto picks the model, and Pro and Team take only auto.
+Nexus is an account and plan of its own, with keys made at nexus.fireworks.ai. Its endpoints speak Chat, Responses and Messages, Nexus Auto picks the model, and Pro and Team take only auto unless the plan lets you choose.
 
-### Why does Nexus list only auto?
+### Which models does Nexus list?
 
-Pro and Team refuse an open model named directly with a 403 and take only auto. An Enterprise account types its open models in by id.
+Nexus Auto, and where the plan lets you choose, the open models for coding with their Ultra-fast, Fast and Flex modes. Pro and Team are otherwise held to auto: an open model named directly is refused with a 403.
 
 ### How do I use Claude and GPT in Nexus?
 
@@ -10400,6 +10400,8 @@ Each computer can also keep its own provider settings, so only the providers' li
 Under What syncs in the sync's form, untick what each computer should keep as its own: providers, settings, agents' models, the library or memory (profiles, usage and sign-ins are under Advanced). A part not ticked is neither sent nor taken: this computer keeps its own, and the server keeps the others'. Ticked again later, it is joined like a first sync, with this computer's copy kept in the sync folder first. Preview a sync lists what would come here and what would go to the server, item by item, before anything changes; Sync now there runs that sync only if nothing changed since. Undo the last sync puts back what the last sync brought in, on this computer only.
 
 With Artifacts ticked, every page goes to the other computers with all its versions. Its data, comments, permissions and shared link stay on their own computer, and so does a version with more than 32 MB of new files. A page deleted on one computer is deleted on the others; where it has data, comments or a shared link, it is archived instead. When two computers change the same page before they sync, both pages are kept, one of them at a new address.
+
+For bigger pages, choose 128 MB, 512 MB or 1 GB under Largest page to sync on the computer that has them (`magpie webdav page-size 32|128|512|1024` in a terminal, the same for `s3`, `azure`, `drive` and `github`). They go in parts, over several syncs if it takes that. The other computers take them without a setting, once their magpie is up to date.
 
 With usage shared (under Advanced, on each computer), a computer puts one sealed file a day, for the last 90 days: what the Requests list shows of each call (time, agent, account, model, tokens, cost, how it went), and the Git repository it was made in as `host/owner/name`, taken from the remote's address without the user name or token in it. What was said isn't in it, nor the folder. The [labels](https://usemagpie.ai/docs/usage#labels) you put on sessions go beside it in a sealed file of their own, with the sessions' ids and when each label was put on or taken off, so all your computers show the same ones; of two changes to one label of a session, the later stands. Usage → Sessions then counts the other computers in its Projects chart, one bar a repository. After the update that added the repository, each computer adds it to the days it had shared, ten days each time usage is shared. A call made outside a repository, or whose session files are gone, has none: it isn't in that chart's count of other computers, and counts everywhere else as before.
 

@@ -225,6 +225,7 @@ func readChat(body []byte, facts bool) (*Request, error) {
 		sys = append(sys, stringOrText(content))
 	}
 	var said []Part // a message's words, read here and again for the next
+	var kept keptReads
 	var err error
 	if facts {
 		// what a tool answered is one part for every such message: a
@@ -265,7 +266,7 @@ func readChat(body []byte, facts bool) (*Request, error) {
 				// thinks wants it as the thinking part
 				think := chatReasoning(m.ReasoningContent, m.Reasoning, m.ReasoningText, m.ReasoningDetails)
 				said = chatParts(emptied(said), m.Content)
-				sig := textSignature(m.ReasoningDetails)
+				sig := textSignature(m.ReasoningDetails, &kept)
 				// the turn's parts at their size at once, where three appends
 				// grew them (thinking, words, calls) twice or more a turn
 				if n := len(said) + len(m.ToolCalls) + boolInt(think != "") + boolInt(sig != ""); n > 0 {
@@ -645,7 +646,11 @@ func audioType(format string) string {
 // bare base64 some clients send; one named only by its OpenAI file id is
 // kept as that id.
 func chatFile(data, id, name string) (Part, bool) {
-	mt, _, _ := strings.Cut(mime.TypeByExtension(strings.ToLower(path.Ext(name))), ";")
+	ext := strings.ToLower(path.Ext(name))
+	mt, _, _ := strings.Cut(mime.TypeByExtension(ext), ";")
+	if mt == "" {
+		mt = officeExtMediaTypes[ext]
+	}
 	switch {
 	case strings.HasPrefix(data, "data:"):
 		if p := imagePart(data); p.Data != "" {
@@ -825,13 +830,11 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 		if len(p.Images) == 0 {
 			return
 		}
-		of := "tool call " + provider.BoundCallID(p.CallID)
-		if name := names[p.CallID]; name != "" {
-			of = name + " (" + of + ")"
-		} else if p.Name != "" {
-			of = p.Name + " (" + of + ")"
+		name := names[p.CallID]
+		if name == "" {
+			name = p.Name
 		}
-		seen = append(seen, itemPart{text: "[From the result of " + of + ":]"})
+		seen = append(seen, itemPart{text: toolImagesHead(name, provider.BoundCallID(p.CallID))})
 		for _, im := range p.Images {
 			seen = append(seen, itemPart{media: chatImage(im)})
 		}
@@ -962,6 +965,11 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 				if r.pdfOn && isPDF(*p) && p.Data != "" && m.Role == "user" {
 					plain, needApart = false, false
 					content = append(content, itemPart{media: chatPDFPart(*p)})
+					break
+				}
+				if r.officeOn && isOffice(*p) && p.Data != "" && m.Role == "user" {
+					plain, needApart = false, false
+					content = append(content, itemPart{media: chatOfficePart(*p)})
 					break
 				}
 				// told of, not carried: Chat upstreams' file support is
