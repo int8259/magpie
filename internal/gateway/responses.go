@@ -411,9 +411,10 @@ func readResponsesFor(body []byte, facts, keepInstructions bool) (*Request, erro
 		// first; a Claude subscription's waiting run is found by it) (#502)
 		replied := false
 		// mode: the conversation's latest Codex collaboration mode block;
-		// sysModes: those lifted into the system prompt (latestModeInSystem)
+		// sysModes: where in the system prompt those lifted into it are
+		// (latestModeInSystem)
 		var mode string
-		var sysModes []string
+		var sysModes [][2]int
 		var system growing
 		var rawItems []json.RawMessage // decoded only for native standalone outputs and sealed reasoning
 		for i, it := range items {
@@ -452,9 +453,6 @@ func readResponsesFor(body []byte, facts, keepInstructions bool) (*Request, erro
 						}
 						if isCollaborationMode(p) {
 							mode = p.Text
-							if !replied && !keepInstructions {
-								sysModes = append(sysModes, p.Text)
-							}
 						}
 					}
 				}
@@ -472,6 +470,16 @@ func readResponsesFor(body []byte, facts, keepInstructions bool) (*Request, erro
 				if it.Role == "system" || it.Role == "developer" {
 					if t := text(parts); t != "" {
 						r.System = system.add(r.System, "\n\n", t)
+						at := len(r.System) - len(t)
+						for _, p := range parts {
+							if p.Kind != Text {
+								continue
+							}
+							if isCollaborationMode(p) {
+								sysModes = append(sysModes, [2]int{at, at + len(p.Text)})
+							}
+							at += len(p.Text)
+						}
 					}
 					continue
 				}
@@ -594,7 +602,8 @@ func readResponsesFor(body []byte, facts, keepInstructions bool) (*Request, erro
 			}
 			offered[t.Name] = true
 		}
-		if ns != (nsTool{}) {
+		// a call by a name too long to be given back stays as it was offered
+		if ns != (nsTool{}) && (ns.Namespace == "" || provider.NameBack(ns.Namespace, ns.Name)) {
 			if r.Namespaced == nil {
 				r.Namespaced = map[string]nsTool{}
 			}
@@ -743,13 +752,14 @@ func searchRoundsBack(msgs []Message, name string) []Message {
 				id = fmt.Sprintf("call_search_back_%d", n)
 			}
 			args, _ := json.Marshal(map[string]string{"query": p.Text})
-			result := "Searched the web for: " + p.Text
+			said := []string{"Searched the web for: " + p.Text}
 			if len(p.Hits) > 0 {
-				result += "\nPages found:"
+				said = append(said, "Pages found:")
 				for _, h := range p.Hits {
-					result += "\n- " + h.URL
+					said = append(said, "- "+h.URL)
 				}
 			}
+			result := strings.Join(said, "\n")
 			cur = append(cur, Part{Kind: ToolCall, ID: id, Name: name, Args: args})
 			out = append(out, Message{Role: "assistant", Parts: cur},
 				Message{Role: "user", Parts: []Part{{Kind: ToolResult, CallID: id, Text: result}}})
@@ -864,15 +874,15 @@ func joinToolRunsIn(body []byte, t **toolItems) ([]byte, bool) {
 			strings.HasSuffix(it.Type, "_call")
 	}
 	out := make([]json.RawMessage, 0, len(input))
-	kinds := make([]item, 0, len(input)) // what each item of out is
-	var held []json.RawMessage
+	// run: the run in progress, from its first call on, which goes after
+	// out when it ends; kinds: what each item of it is
+	var run, held []json.RawMessage
+	var kinds []item
 	moved := false
 	// open: calls of the run in progress whose result is still ahead;
-	// answering: a result of the run has come; first: where in out the
-	// run's first call is
+	// answering: a result of the run has come
 	open := map[string]bool{}
 	answering := false
-	first := 0
 	for i, raw := range input {
 		it := items[i]
 		switch {
@@ -883,9 +893,6 @@ func joinToolRunsIn(body []byte, t **toolItems) ([]byte, bool) {
 			}
 		case it.CallID != "":
 			if answeredLater[i] {
-				if len(open) == 0 {
-					first = len(out)
-				}
 				open[it.CallID] = true
 			}
 		case len(open) > 0 && (answering || !modelsOwn(it)):
@@ -894,27 +901,23 @@ func joinToolRunsIn(body []byte, t **toolItems) ([]byte, bool) {
 		case len(open) > 0 && it.Type == "message":
 			// the model's text between its calls goes ahead of the
 			// first, the reasoning it follows with it
-			from := len(out)
-			for from > first && kinds[from-1].Type == "reasoning" {
+			from := len(run)
+			for from > 0 && kinds[from-1].Type == "reasoning" {
 				from--
 			}
-			seg := append(append([]json.RawMessage(nil), out[from:]...), raw)
-			segKinds := append(append([]item(nil), kinds[from:]...), it)
-			out = slices.Insert(out[:from], first, seg...)
-			kinds = slices.Insert(kinds[:from], first, segKinds...)
-			first += len(seg)
+			out = append(append(out, run[from:]...), raw)
+			run, kinds = run[:from], kinds[:from]
 			moved = true
 			continue
 		}
-		out = append(out, raw)
-		kinds = append(kinds, it)
+		run, kinds = append(run, raw), append(kinds, it)
 		if len(open) == 0 {
-			out = append(out, held...)
-			kinds = append(kinds, make([]item, len(held))...)
+			out = append(append(out, run...), held...)
+			run, kinds = run[:0], kinds[:0]
 			held, answering = nil, false
 		}
 	}
-	out = append(out, held...)
+	out = append(append(out, run...), held...)
 	if !moved {
 		return body, false
 	}
@@ -1078,7 +1081,8 @@ func pairToolItemsIn(body []byte, t **toolItems) ([]byte, bool) {
 	}
 	isResult := func(t string) bool { return t == "function_call_output" || t == "custom_tool_call_output" }
 	// later[i]: a result after the call at i names its id; spare: the
-	// results, by id, that no call before them names
+	// results, by kind and id, that no call before them names and none
+	// after them took
 	later := make([]bool, len(items))
 	after := map[string]bool{}
 	for i := len(items) - 1; i >= 0; i-- {
@@ -1091,7 +1095,7 @@ func pairToolItemsIn(body []byte, t **toolItems) ([]byte, bool) {
 		}
 	}
 	called := map[string]bool{}
-	spare := map[string][]int{}
+	spare := map[item][]int{}
 	owed := map[int]json.RawMessage{} // a call's index → the result it takes
 	moved := map[int]bool{}           // results that go after their call
 	for i, it := range items {
@@ -1099,7 +1103,7 @@ func pairToolItemsIn(body []byte, t **toolItems) ([]byte, bool) {
 		case it.CallID == "":
 		case isResult(it.Type):
 			if !called[it.CallID] {
-				spare[it.CallID] = append(spare[it.CallID], i)
+				spare[it] = append(spare[it], i)
 			}
 		case resultOf(it.Type) != "":
 			called[it.CallID] = true
@@ -1107,13 +1111,10 @@ func pairToolItemsIn(body []byte, t **toolItems) ([]byte, bool) {
 				continue
 			}
 			kind := resultOf(it.Type)
-			taken := -1
-			for _, r := range spare[it.CallID] {
-				if !moved[r] && items[r].Type == kind {
-					taken = r
-				}
-			}
-			if taken >= 0 {
+			own := item{Type: kind, CallID: it.CallID}
+			if left := spare[own]; len(left) > 0 {
+				taken := left[len(left)-1]
+				spare[own] = left[:len(left)-1]
 				moved[taken] = true
 				owed[i] = input[taken]
 				continue
@@ -2216,11 +2217,13 @@ func buildResponses(r *Request, model, host string, rejectTemp bool) []byte {
 	// Output token replay's include is OpenAI's alone, as Codex sends it
 	// (forVendor): Copilot refuses it (echo_ts).
 	var include []string
+	asked := map[string]bool{}
 	for _, v := range r.Include {
-		if v == "" || slices.Contains(include, v) || (v == "reasoning.encrypted_content" && out["reasoning"] == nil) ||
+		if v == "" || asked[v] || (v == "reasoning.encrypted_content" && out["reasoning"] == nil) ||
 			v == outputReplay && host != "chatgpt.com" && host != "api.openai.com" || !includeTaken(host, v) {
 			continue
 		}
+		asked[v] = true
 		include = append(include, v)
 	}
 	if len(r.Tools) > 0 || r.WebSearch {
@@ -3482,7 +3485,7 @@ func (e *responsesEncoder) finish() {
 		e.release(phaseFinal)
 	}
 	e.release("")
-	for range res.Usage.searches - e.searches {
+	for range res.Usage.untold(e.searches) {
 		e.item++
 		item := map[string]any{"id": "ws_" + newID(), "type": "web_search_call", "status": "completed"}
 		e.send("response.output_item.added", map[string]any{"output_index": e.item, "item": item})
@@ -3491,6 +3494,19 @@ func (e *responsesEncoder) finish() {
 		e.output = append(e.output, item)
 	}
 	e.send(typ, map[string]any{"response": e.response(status, extra)})
+}
+
+// searchItemsMost is the most web_search_call items a reply is given for
+// searches that only its usage told of. The number is the vendor's word: a
+// reply of a few bytes that counted two billion searches had an item, and
+// three events of a stream, made and kept for each, until magpie had no
+// memory left.
+const searchItemsMost = 200
+
+// untold is how many web_search_call items a Responses reply is still given
+// for the searches u counts, told of them already.
+func (u Usage) untold(told int) int {
+	return min(u.searches-told, searchItemsMost)
 }
 
 // responsesSearchItem keeps a completed search in both Responses reply forms.
@@ -3517,7 +3533,7 @@ func renderResponses(res Result, model string, named map[string]nsTool) []byte {
 			already++
 		}
 	}
-	for range res.Usage.searches - already {
+	for range res.Usage.untold(already) {
 		output = append(output, map[string]any{"id": "ws_" + newID(), "type": "web_search_call", "status": "completed"})
 	}
 	for _, p := range res.Parts {
@@ -3596,10 +3612,10 @@ func isCollaborationMode(p Part) bool {
 }
 
 // latestModeInSystem is system with each collaboration mode block lifted
-// into it (sysModes) saying the conversation's latest mode instead. The
-// system prompt is the history's first developer messages, so it holds
-// the mode the thread started in or was compacted in, and a switch made
-// after a reply goes in its turn as a reminder: the system prompt said
+// into it (sysModes, where each is) saying the conversation's latest mode
+// instead. The system prompt is the history's first developer messages, so
+// it holds the mode the thread started in or was compacted in, and a switch
+// made after a reply goes in its turn as a reminder: the system prompt said
 // Plan mode "until a developer message explicitly ends it", and the
 // Default switch a user turn carried did not end it, so the model kept
 // planning on every turn (#6835 after a compaction in Plan mode, through
@@ -3607,11 +3623,28 @@ func isCollaborationMode(p Part) bool {
 // changes when the mode does (a new run for the Claude subscription, a
 // cache write anew), not on every turn. Codex's words are kept; only which
 // of its blocks the prompt carries is the latest.
-func latestModeInSystem(system string, sysModes []string, mode string) string {
+//
+// The mode is said again for as long as that adds up to modesMost, and a
+// block past it is left out: a request of 202 KB, 1,500 blocks before a mode
+// of 60 KB, went on as 90 MB.
+func latestModeInSystem(system string, sysModes [][2]int, mode string) string {
+	if !slices.ContainsFunc(sysModes, func(m [2]int) bool { return system[m[0]:m[1]] != mode }) {
+		return system
+	}
+	var b strings.Builder
+	from, said := 0, 0
 	for _, m := range sysModes {
-		if m != mode {
-			system = strings.ReplaceAll(system, m, mode)
+		b.WriteString(system[from:m[0]])
+		from = m[1]
+		if said == 0 || said+len(mode) <= modesMost {
+			b.WriteString(mode)
+			said += len(mode)
 		}
 	}
-	return system
+	b.WriteString(system[from:])
+	return b.String()
 }
+
+// modesMost is how many bytes of a system prompt say the collaboration mode
+// (a Codex mode is a few KB; one thread's prompt said it 4 times).
+const modesMost = 1 << 20
