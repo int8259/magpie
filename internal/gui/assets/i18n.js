@@ -3422,6 +3422,9 @@ const I18N = {
     "Droid Core · 7 days": "Droid Core · 7 天",
     "Droid Core · 30 days": "Droid Core · 30 天",
     "Extra usage": "额外用量",
+    // Trae's enterprise windows, named by its plugin
+    "Seat Usage": "席位用量",
+    "Pay-as-you-go": "按量付费",
     "Booster pack": "加油包",
     "Gift credits": "赠送积分包",
     "Credit packs": "积分包",
@@ -5674,6 +5677,7 @@ const I18N = {
     "Downloading {v}…": "正在下载 {v}…",
     "Up to date": "已是最新",
     "Up to date on Stable": "稳定版已是最新",
+    "Up to date for macOS {have} · {v} needs macOS {needs} or newer": "已是 macOS {have} 能用的最新版本 · {v} 需要 macOS {needs} 或更高",
     "Daily": "每日版",
     // a window's word, not the update channel's (winWord)
     "window: Daily": "每日",
@@ -6529,7 +6533,6 @@ const I18N = {
     "in the library's folder, not listed": "在资源库文件夹中，但未列入",
     "Discover": "发现",
     "Search MCP servers — GitHub, Postgres, Figma…": "搜索 MCP 服务器 — GitHub、Postgres、Figma…",
-    "Search skills on skills.sh — react, pdf, testing…": "在 skills.sh 搜索技能 — react、pdf、testing…",
     "Remote": "远程",
     "Local": "本地",
     "Added": "已添加",
@@ -6590,6 +6593,8 @@ const I18N = {
     "Bun, which runs plugins, can't start on this computer's processor: it needs an x64 processor with SSE4.2 (Intel or AMD from 2008 on; in a virtual machine, a CPU type that passes it through). Run magpie on such a processor to use plugins, or set MAGPIE_BUN to a bun that runs here.": "运行插件的 Bun 无法在这台电脑的处理器上启动：它需要支持 SSE4.2 的 x64 处理器（2008 年以后的 Intel 或 AMD；虚拟机里请选能透传 SSE4.2 的 CPU 类型）。请在这样的处理器上运行 magpie 来使用插件，或把 MAGPIE_BUN 设为能在这里运行的 bun。",
     "Coming soon": "即将上线",
     "{n} stars on GitHub": "GitHub 上 {n} 个 Star",
+    "{n} stars": "{n} 个 Star",
+    "GitHub takes only a few searches a minute; try again in a minute": "GitHub 每分钟只接受几次搜索，过一分钟再试",
     "Unofficial, on GitHub": "非官方插件 · GitHub",
     "GitHub refused this token: it may have expired or been revoked. Requests go without one (60 an hour) until it is replaced.": "GitHub 拒绝了这个令牌：它可能已过期或被撤销。在换成新令牌之前，请求改为不带令牌发出（每小时 60 次）。",
     "Looking on GitHub": "正在 GitHub 上查找",
@@ -10830,6 +10835,9 @@ const I18N = {
     "Droid Core · 7 days": "Droid Core · 7 天",
     "Droid Core · 30 days": "Droid Core · 30 天",
     "Extra usage": "額外用量",
+    // Trae's enterprise windows, named by its plugin
+    "Seat Usage": "席位用量",
+    "Pay-as-you-go": "按量付費",
     "Booster pack": "加油包",
     "Gift credits": "贈送積分包",
     "Credit packs": "積分包",
@@ -13064,6 +13072,7 @@ const I18N = {
     "Downloading {v}…": "正在下載 {v}…",
     "Up to date": "已是最新",
     "Up to date on Stable": "穩定版已是最新",
+    "Up to date for macOS {have} · {v} needs macOS {needs} or newer": "已是 macOS {have} 能用的最新版本 · {v} 需要 macOS {needs} 或以上",
     "Daily": "每日版",
     // a window's word, not the update channel's (winWord)
     "window: Daily": "每日",
@@ -13908,7 +13917,6 @@ const I18N = {
     "in the library's folder, not listed": "在資源庫資料夾中，但未列入",
     "Discover": "發現",
     "Search MCP servers — GitHub, Postgres, Figma…": "搜尋 MCP 伺服器 — GitHub、Postgres、Figma…",
-    "Search skills on skills.sh — react, pdf, testing…": "在 skills.sh 搜尋技能 — react、pdf、testing…",
     "Remote": "遠端",
     "Local": "本地",
     "Added": "已新增",
@@ -13968,6 +13976,8 @@ const I18N = {
     "Bun, which runs plugins, can't start on this computer's processor: it needs an x64 processor with SSE4.2 (Intel or AMD from 2008 on; in a virtual machine, a CPU type that passes it through). Run magpie on such a processor to use plugins, or set MAGPIE_BUN to a bun that runs here.": "執行外掛的 Bun 無法在這台電腦的處理器上啟動：它需要支援 SSE4.2 的 x64 處理器（2008 年以後的 Intel 或 AMD；虛擬機器中請選能傳遞 SSE4.2 的 CPU 類型）。請在這樣的處理器上執行 magpie 來使用外掛，或將 MAGPIE_BUN 設為能在這裡執行的 bun。",
     "Coming soon": "即將上線",
     "{n} stars on GitHub": "GitHub 上 {n} 個 Star",
+    "{n} stars": "{n} 個 Star",
+    "GitHub takes only a few searches a minute; try again in a minute": "GitHub 每分鐘只接受幾次搜尋，過一分鐘再試",
     "Unofficial, on GitHub": "非官方外掛 · GitHub",
     "GitHub refused this token: it may have expired or been revoked. Requests go without one (60 an hour) until it is replaced.": "GitHub 拒絕了這個令牌：它可能已過期或被撤銷。在換成新令牌之前，請求改為不帶令牌送出（每小時 60 次）。",
     "Looking on GitHub": "正在 GitHub 上尋找",
@@ -18204,6 +18214,9 @@ const I18N = {
     "Droid Core · 7 days": "Droid Core · 7日",
     "Droid Core · 30 days": "Droid Core · 30日",
     "Extra usage": "追加使用量",
+    // Trae's enterprise windows, named by its plugin
+    "Seat Usage": "シート使用量",
+    "Pay-as-you-go": "従量課金",
     "Booster pack": "ブーストパック",
     "Gift credits": "ギフトクレジット",
     "Credit packs": "クレジットパック",
@@ -20460,6 +20473,7 @@ const I18N = {
     "Downloading {v}…": "{v} をダウンロード中…",
     "Up to date": "最新です",
     "Up to date on Stable": "安定版では最新です",
+    "Up to date for macOS {have} · {v} needs macOS {needs} or newer": "macOS {have} で使える最新版です · {v} には macOS {needs} 以降が必要です",
     "Daily": "デイリー版",
     // a window's word, not the update channel's (winWord)
     "window: Daily": "日次",
@@ -21306,7 +21320,6 @@ const I18N = {
     "in the library's folder, not listed": "ライブラリのフォルダ内にあるが未登録",
     "Discover": "発見",
     "Search MCP servers — GitHub, Postgres, Figma…": "MCP サーバーを検索 — GitHub、Postgres、Figma…",
-    "Search skills on skills.sh — react, pdf, testing…": "skills.sh でスキルを検索 — react、pdf、testing…",
     "Remote": "リモート",
     "Local": "ローカル",
     "Added": "追加済み",
@@ -21366,6 +21379,8 @@ const I18N = {
     "Bun, which runs plugins, can't start on this computer's processor: it needs an x64 processor with SSE4.2 (Intel or AMD from 2008 on; in a virtual machine, a CPU type that passes it through). Run magpie on such a processor to use plugins, or set MAGPIE_BUN to a bun that runs here.": "プラグインを動かす Bun は、このコンピューターのプロセッサでは起動できません。SSE4.2 に対応した x64 プロセッサ（2008 年以降の Intel または AMD。仮想マシンでは SSE4.2 を引き渡す CPU タイプ）が必要です。プラグインを使うにはそのようなプロセッサで magpie を実行するか、MAGPIE_BUN にここで動く bun を指定してください。",
     "Coming soon": "近日公開",
     "{n} stars on GitHub": "GitHub のスター {n}",
+    "{n} stars": "スター {n} 個",
+    "GitHub takes only a few searches a minute; try again in a minute": "GitHub の検索は 1 分に数回までです。1 分後にもう一度お試しください",
     "Unofficial, on GitHub": "非公式 · GitHub",
     "GitHub refused this token: it may have expired or been revoked. Requests go without one (60 an hour) until it is replaced.": "GitHub がこのトークンを拒否しました。期限切れか取り消された可能性があります。差し替えるまで、リクエストはトークンなし（1 時間 60 回）で送られます。",
     "Looking on GitHub": "GitHub を検索中",
@@ -25621,6 +25636,9 @@ const I18N = {
     "Droid Core · 7 days": "Droid Core · 7 Tage",
     "Droid Core · 30 days": "Droid Core · 30 Tage",
     "Extra usage": "Zusätzliche Nutzung",
+    // Trae's enterprise windows, named by its plugin
+    "Seat Usage": "Platznutzung",
+    "Pay-as-you-go": "Nutzungsbasiert",
     "Booster pack": "Booster-Paket",
     "Gift credits": "Geschenkte Credits",
     "Credit packs": "Credit-Pakete",
@@ -27877,6 +27895,7 @@ const I18N = {
     "Downloading {v}…": "Lade {v} herunter…",
     "Up to date": "Aktuell",
     "Up to date on Stable": "Aktuell auf Stabil",
+    "Up to date for macOS {have} · {v} needs macOS {needs} or newer": "Aktuell für macOS {have} · {v} benötigt macOS {needs} oder neuer",
     "Daily": "Täglich",
     // a window's word, not the update channel's (winWord)
     "window: Daily": "Täglich",
@@ -28726,7 +28745,6 @@ const I18N = {
     "in the library's folder, not listed": "im Ordner der Bibliothek, nicht gelistet",
     "Discover": "Entdecken",
     "Search MCP servers — GitHub, Postgres, Figma…": "MCP-Server suchen – GitHub, Postgres, Figma…",
-    "Search skills on skills.sh — react, pdf, testing…": "Skills auf skills.sh suchen – react, pdf, testing…",
     "Remote": "Remote",
     "Local": "Lokal",
     "Added": "Hinzugefügt",
@@ -28786,6 +28804,8 @@ const I18N = {
     "Bun, which runs plugins, can't start on this computer's processor: it needs an x64 processor with SSE4.2 (Intel or AMD from 2008 on; in a virtual machine, a CPU type that passes it through). Run magpie on such a processor to use plugins, or set MAGPIE_BUN to a bun that runs here.": "Bun, das die Erweiterungen ausführt, kann auf dem Prozessor dieses Computers nicht starten: Es braucht einen x64-Prozessor mit SSE4.2 (Intel oder AMD ab 2008; in einer virtuellen Maschine einen CPU-Typ, der es durchreicht). Führen Sie magpie auf einem solchen Prozessor aus, um Erweiterungen zu nutzen, oder setzen Sie MAGPIE_BUN auf ein bun, das hier läuft.",
     "Coming soon": "Demnächst",
     "{n} stars on GitHub": "{n} Sterne auf GitHub",
+    "{n} stars": "{n} Sterne",
+    "GitHub takes only a few searches a minute; try again in a minute": "GitHub erlaubt nur wenige Suchen pro Minute; in einer Minute erneut versuchen",
     "Unofficial, on GitHub": "Inoffiziell, auf GitHub",
     "GitHub refused this token: it may have expired or been revoked. Requests go without one (60 an hour) until it is replaced.": "GitHub hat diesen Token abgelehnt: Er ist vielleicht abgelaufen oder widerrufen. Bis er ersetzt ist, gehen Anfragen ohne Token (60 pro Stunde).",
     "Looking on GitHub": "Suche auf GitHub",
@@ -33024,6 +33044,9 @@ const I18N = {
     "Droid Core · 7 days": "Droid Core · 7일",
     "Droid Core · 30 days": "Droid Core · 30일",
     "Extra usage": "초과 사용량",
+    // Trae's enterprise windows, named by its plugin
+    "Seat Usage": "시트 사용량",
+    "Pay-as-you-go": "종량제",
     "Booster pack": "부스터 팩",
     "Gift credits": "증정 크레딧",
     "Credit packs": "크레딧 팩",
@@ -35284,6 +35307,7 @@ const I18N = {
     "Downloading {v}…": "{v} 다운로드 중…",
     "Up to date": "최신 버전",
     "Up to date on Stable": "안정 채널 최신 버전",
+    "Up to date for macOS {have} · {v} needs macOS {needs} or newer": "macOS {have}에서 쓸 수 있는 최신 버전 · {v}에는 macOS {needs} 이상 필요",
     "Daily": "일간",
     "window: Daily": "일간",
     "window: issuer": "발급 키",
@@ -36131,7 +36155,6 @@ const I18N = {
     "in the library's folder, not listed": "라이브러리 폴더에 있지만 목록에 없음",
     "Discover": "둘러보기",
     "Search MCP servers — GitHub, Postgres, Figma…": "MCP 서버 검색 — GitHub, Postgres, Figma…",
-    "Search skills on skills.sh — react, pdf, testing…": "skills.sh에서 skill 검색 — react, pdf, testing…",
     "Remote": "원격",
     "Local": "로컬",
     "Added": "추가됨",
@@ -36191,6 +36214,8 @@ const I18N = {
     "Bun, which runs plugins, can't start on this computer's processor: it needs an x64 processor with SSE4.2 (Intel or AMD from 2008 on; in a virtual machine, a CPU type that passes it through). Run magpie on such a processor to use plugins, or set MAGPIE_BUN to a bun that runs here.": "플러그인을 실행하는 Bun이 이 컴퓨터의 프로세서에서 시작할 수 없어요. SSE4.2를 지원하는 x64 프로세서가 필요해요(2008년 이후의 Intel이나 AMD, 가상 머신이라면 SSE4.2를 그대로 전달하는 CPU 유형). 플러그인을 쓰려면 이런 프로세서에서 magpie를 실행하거나, MAGPIE_BUN을 여기서 실행되는 bun으로 설정해 주세요.",
     "Coming soon": "곧 제공 예정",
     "{n} stars on GitHub": "GitHub 스타 {n}개",
+    "{n} stars": "스타 {n}개",
+    "GitHub takes only a few searches a minute; try again in a minute": "GitHub은 분당 몇 번만 검색할 수 있어요. 1분 뒤에 다시 시도하세요",
     "Unofficial, on GitHub": "GitHub(비공식)",
     "GitHub refused this token: it may have expired or been revoked. Requests go without one (60 an hour) until it is replaced.": "GitHub가 이 토큰을 거부했어요. 만료됐거나 폐기됐을 수 있어요. 토큰을 바꿀 때까지 request는 토큰 없이 보내요(시간당 60회).",
     "Looking on GitHub": "GitHub에서 찾는 중",
@@ -37453,6 +37478,15 @@ function tookSaid(e, text) {
 }
 // tEl is el() for a text that is all magpie's, however it came by it.
 function tEl(tag, cls, s) { const e = el(tag, cls, s); e._own = s; return e; }
+
+// quotaWord is what a window with no share says, in the reader's language:
+// the words whole when they are known, and a count alone ("¥268.36 used", a
+// spend with no limit) by "{n} used".
+function quotaWord(s) {
+  const dict = I18N[locale];
+  const m = dict && !(s in dict) && /^(\D?[\d.,]+) used$/.exec(s);
+  return m ? t("{n} used", { n: m[1] }) : t(s);
+}
 
 // winWord is a window's name in the reader's language. A word with a
 // window's sense of its own is kept as "window: <word>": "Daily" is a
