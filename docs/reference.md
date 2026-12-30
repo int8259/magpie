@@ -1945,6 +1945,13 @@ treated as a built-in's 401/402/403/429 is; any other throw is a failure
 and the next search API is asked. It has the time a search API has
 (a quarter of a search's limit); `ctx.abort` fires then.
 
+A search API whose plugin has what it needs, such as keys typed on the
+plugin's own page, says `key: false`. It is added with nothing typed:
+Settings says *no key* in the field's place, and shows none for an address
+unless `url` is true.
+A key it was given before is still passed to `execute`, and listed in its row
+to be removed.
+
 A search API can use a sign-in instead of a key: `auth` names a provider
 this plugin's `auth` hook signs in to (one with models, or an auth hook
 with none). It is added with no key, and its row in Settings says whose
@@ -2579,6 +2586,7 @@ magpie group opus-anywhere              # one group, its models in order
 magpie group set opus-anywhere models+=openrouter/anthropic/claude-opus-5.5 routing=usage
 magpie group set opus-anywhere models-=copilot/claude-opus-5.5
 magpie group set opus-anywhere routing=weight weight=claude/claude-opus-5-5=3,copilot/claude-opus-5.5=1
+magpie group add "Autopilot" routing=dynamic goal=balanced floor=workhorse exclude='ollama/*'
 magpie group copy opus-anywhere "Opus test"  # the same models, routing and rules, to change on its own
 magpie group rm opus-anywhere           # refused while a setting names it; one magpie found is hidden, magpie group restore <id> brings it back
 magpie claude group/opus-anywhere       # use it
@@ -3025,9 +3033,68 @@ each of these groups ordered by the share used.
 
   The group's rules wait while it is on Dynamic, and are kept for when it
   isn't. A provider's own accounts and a gateway key's routing can't be
-  Dynamic. `magpie group template dynamic` makes a Dynamic pool of every
-  chat model you have. The Routing page says how the classifier rated
-  the turn and which tier it went to, and lists the top candidates.
+  Dynamic. In the app, click **New group ▾ → Dynamic routing group** to create
+  one with **All models** pre-selected (no manual model picking required) and
+  an optional **Model blocklist** (`exclude`) to keep specific models or entire
+  providers (such as `ollama/*`) out of the pool — or switch to **Selected
+  models** to curate a fixed pool. From the CLI, omitting `models=` on
+  `routing=dynamic` defaults to `*` (every chat model), and
+  `magpie group template dynamic` creates a ready-made pool. The Routing page
+  says how the classifier rated the turn and which tier it went to, and lists
+  the top candidates.
+
+  **Dynamic routing configuration examples:**
+
+  ```sh
+  # 1. Zero-config pool of all chat models (no models= needed; auto-picks classifier)
+  magpie group add "Autopilot" routing=dynamic
+  magpie group autopilot                             # inspect live frontier / workhorse / fast lanes
+  magpie claude group/autopilot                      # use in Claude Code (or pick in any agent)
+
+  # 2. All chat models with a model/provider blocklist, Quota saver goal and Workhorse floor
+  magpie group add "Autopilot" routing=dynamic goal=saver floor=workhorse \
+    exclude='ollama/*,openai/gpt-3.5-turbo'
+
+  # 3. Curated pool with a nested group and primary + fallback classifiers
+  magpie group add "Smart coder" \
+    models=group/opus-anywhere,codex/gpt-6-astra,deepseek/deepseek-v4-flash \
+    routing=dynamic goal=quality \
+    classifier=typesafe/jev-latest,deepseek/deepseek-v4-flash
+
+  # 4. Tune policy guardrails and blocklist at any time
+  magpie group set autopilot goal=speed floor=auto escalate=on offload=on
+  magpie group set autopilot exclude+='*:free'       # append to blocklist (exclude-= removes)
+  magpie group set autopilot stays=strict            # lock established sessions onto their chosen model
+  ```
+
+  In `~/.config/magpie/providers.json` (inside `"groups"`):
+
+  ```json
+  {
+    "id": "autopilot",
+    "name": "Autopilot",
+    "members": [],
+    "match": ["*"],
+    "exclude": ["ollama/*", "openai/gpt-3.5-turbo"],
+    "routing": "dynamic",
+    "classifier": "typesafe/jev-latest",
+    "classifierMore": ["deepseek/deepseek-v4-flash"],
+    "dynamic": {
+      "goal": "saver",
+      "floor": "workhorse"
+    }
+  }
+  ```
+
+  `"exclude"` accepts exact `provider/model` IDs as well as glob (`ollama/*`,
+  `*:free`), `re:`, or `free:` patterns. For a curated pool, list models or
+  nested groups in `"members"` (e.g.
+  `["group/opus-anywhere", "codex/gpt-6-astra", "deepseek/deepseek-v4-flash"]`)
+  instead of or alongside `"match"`. Inside `"dynamic"`, omitted fields use
+  their defaults (`"goal": "balanced"`, auto floor, `"noEscalate": false`,
+  `"noOffload": false`); set `"noEscalate": true` or `"noOffload": true` to
+  turn auto-escalation or side-call offload off. When all four are at their
+  defaults, magpie omits `"dynamic"` altogether.
 
 The routings besides Quota first are the built-in plugin `rotation` (Routing
 strategies in Plugins › Built-in). It stays on while a provider or group is
@@ -5040,7 +5107,8 @@ reverse-proxy location serves both; `--lan` puts it on
 is made once and kept in the service file (as `MAGPIE_WEB_KEY`, readable by
 you alone), so the link stays the same across restarts and reinstalls;
 `daemon web off` drops it, and the next `on` makes a new one.
-`magpie daemon status` prints the link. `--no-web` installs without it.
+`magpie daemon status` and `magpie web link` print the link; the service's
+log has it without the key. `--no-web` installs without it.
 
 `magpie web` beside a running service doesn't take the gateway's port:
 when the service serves the page it prints that page's link and exits, and
@@ -5136,13 +5204,15 @@ On Linux `host.docker.internal` is there only for a container given
 `extra_hosts: ["host.docker.internal:host-gateway"]`.
 
 For the browser UI run the image with `magpie web --addr 0.0.0.0:3430 --no-open`
-in place of the default `serve`, and open
-`http://localhost:3430/?k=<key from docker logs magpie>` (set `MAGPIE_WEB_KEY`
-to keep one key across restarts, and a browser stays signed in for 400 days;
-without it a browser stays signed in, closed and opened again too, until
-magpie starts again with a new key. Set `MAGPIE_NAME` to title its tab
-`<name> · magpie`, telling several deployments apart; a name set in Settings
-→ Network and sharing → Advanced → Name comes first). A browser keeps cookies per host, not per port, so another service on
+in place of the default `serve`, and open the link
+`docker exec magpie magpie web link` prints. Set `MAGPIE_WEB_KEY` to keep one
+key across restarts, and a browser stays signed in for 400 days;
+`docker logs magpie` then has the page's addresses without the key. Without it
+the link with this run's key is in that log alone, and a browser stays signed
+in, closed and opened again too, until magpie starts again with a new key. Set
+`MAGPIE_NAME` to title its tab `<name> · magpie`, telling several deployments
+apart; a name set in Settings → Network and sharing → Advanced → Name comes
+first. A browser keeps cookies per host, not per port, so another service on
 the same address can take the sign-in away: by clearing its site data, or by
 filling the host's cookie limit (the sign-in is the last Chrome drops). A page
 opened without it, such as a bookmark, says why it was turned away and takes
@@ -5507,6 +5577,7 @@ magpie tray                     # menu bar icon only (use this in your login ite
 magpie tui                      # the same thing, in the terminal; serves the gateway while open when no other magpie does; --gateway
 magpie web                      # the app's window in a browser (WSL, a server over SSH); --lan, --addr, --no-open, --gateway, --tls-cert/--tls-key
                                 # (a new key each run; MAGPIE_WEB_KEY keeps one, for a page run as a service)
+magpie web link                 # the page's link with its key: with MAGPIE_WEB_KEY set, a log (docker logs, a service's) leaves the key out; --addr
                                 # (in a LazyCat app, MAGPIE_WEB_SIGN_IN=lazycat lets the box's administrators in without it)
                                 # (behind a reverse proxy, MAGPIE_WEB_URL=https://<the page there> prints the link through it)
 magpie serve                    # the gateway alone, no window; --web[=host:port] serves the page too, from the same process

@@ -1722,6 +1722,12 @@ and the modules that draw General are asked for beside the settings read,
 not after it. English and Chinese, Chromium and WebKit; `MAGPIE_ASSETS`
 selects older assets to see it fail.
 
+`settings-search-once.test.cjs` types in Settings' search and compares the
+whole page after each letter with what a search that keeps nothing draws,
+with rows renamed, added and taken away between letters: the same, in five
+languages. A letter runs one search, and writes only the marks and results
+that change. Chromium and WebKit.
+
 `settings-off-on-order.test.cjs` opens every Settings tab, in the app and
 in magpie web, and reads every segmented control on it (LeiCheng42 on X:
 On always on the right): one with Off, Paused or Hide has it first (after
@@ -3366,6 +3372,16 @@ plugin's provider (axelburks on Discord): the add row says "Signs in with
 and each added one's row says how many of the provider's accounts are on, or,
 as an error, that none is signed in or none is on. All five languages, 980px
 and 420px, Chromium and WebKit, the API faked.
+
+`search-no-key.test.cjs` checks a plugin's search API that takes no key
+(`key: false`, as one whose keys are typed on the plugin's own page): the add
+row says "no key" in the key field's place, with no Get a key or base URL, the
+picker where it was, Add posts it with no key, one typed for the API picked
+before it not sent along, and its row lists no keys, unless it kept some from
+before. One that asks for an address still
+does, and one that answers with no key can still be given one. All five
+languages, 980px and 420px, Chromium and WebKit, the API faked;
+`MAGPIE_ASSETS` selects older assets to see it fail.
 
 `searcher-pick.test.cjs` checks the Web search section's "Searches for other
 models" row (01huadalang on Discord: pick which provider searches for a model

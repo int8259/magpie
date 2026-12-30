@@ -40,6 +40,13 @@ pages that show it (`warmSteps`, `pageShown`, `TestWarmUpOnlyForPagesShown`).
 It reads the Usage page's calls first and counts the stats after them, so the
 stats it keeps aren't held beside the whole history's calls
 (`TestWarmUpCountsStatsLast`).
+It runs only when the indexes on disk may be far behind: when they were
+written in another format (`warmFormats`: `usage.IndexFormats` and
+`sessions.IndexFormat`, noted in the `warmed` file beside them), or more than
+a day ago. An update that writes them the same way isn't one
+(`TestWarmUpNotForAnUpdate`, `TestIndexFormatsNameEachIndex`,
+`TestIndexFormatNamesEachParse`). A new index with a format of its own is
+added to those names.
 
 WorkBuddy and CodeBuddy Code name their conversation in `X-Conversation-ID`.
 The gateway reads it as a native session header, after the existing native
@@ -205,8 +212,11 @@ they scroll (or for a word typed in the filter, which is looked for in every
 session); `total` is the agent's rows and `more` says there are rows after
 the page. A page gone back to names the list it has (`X-Magpie-Had`) and is
 sent the rows that changed since (`writeJSONRows`); an ask with `&offset=`
-doesn't, so older rows never stand for the list. The rows that come in can put
-two folders under one that wasn't
+doesn't, so older rows never stand for the list. What tells a changed row is
+its sum, read from its fields without encoding it (`rowSum.managed`): a field
+added to `managedJSON` or `sessions.Managed` must be read there too
+(`TestManagedSumSeesWhatJSONShows`, `TestReadRowsSumsAllocateNothing`).
+The rows that come in can put two folders under one that wasn't
 drawn before: folders in sight stay in sight, the new one over them open
 (`keepInSight`), and the rows in view stay where they are on screen
 (`inPlace`). The rows are placed by their last activity first, from what
@@ -343,8 +353,8 @@ which looks the natives' keys up in the projection and stops at the limit)
 and what the gateway sent (`ViaIndex.SeenOf`), in the order
 `sessions.MergedOrder` gives. A poll takes each row's sum (`rowSum`) and
 encodes only the rows the page doesn't have, so a field added to
-`sessionJSON` or to anything in it must be read by `rowSum.session` too, or
-a page goes on showing the old value. Before, each poll while a session grew
+`sessionJSON` or to anything in it must be read by `rowSum.listed` or
+`rowSum.session` too, or a page goes on showing the old value. Before, each poll while a session grew
 made all ~6,600 rows and encoded each for its hash. Verification:
 `TestSessionsListMakesOnlyTheGatewayRowsItShows`,
 `TestSessionsRowsAreWhatEachWasMadeOf`, `TestRowSumSeesWhatJSONShows`,
@@ -820,7 +830,10 @@ records it under (`usage.AgentOf`): `withGatewayTitles` and
 ids the index doesn't name go to `sessions.Titles` as `codex:` keys first,
 so a rollout's own first prompt names it. Nothing is read that the page
 couldn't already show on the Sessions page, and nothing leaves the local
-GUI. Verification: `TestSessionTitlesFallBackToFirstPrompt`,
+GUI. For an Alma `<thread>:subagent:<uuid>` without a title or recorded
+prompt of its own, Routing alone uses the local thread's title, under
+the child's own key (`routingTitles`, #11166). Each keeps its own group.
+Verification: `TestAlmaSubagentSessionTitles`, `TestSessionTitlesFallBackToFirstPrompt`,
 `routing-session-folder.test.cjs`.
 
 A gateway projection can be deleted (lc on Discord). `sessions.DeleteGateway`
@@ -1869,7 +1882,7 @@ Other sessions need a folder. There are two kinds:
   ([`carry_convert.go`](../../internal/sessions/carry_convert.go)). It writes
   a **new** session in the target's own store and returns `{agent, id,
   command}`, the target's resume line. The page copies it, or with `open`
-  (macOS app only) opens it in the session terminal.
+  (the app only, not a page in a browser) opens it in the session terminal.
 
 For **Kiro Crew**, Continue in offers Codex, Claude Code and Pi for a
 conversation with at least one prompt marked `meta.human: true`.

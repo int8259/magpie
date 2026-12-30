@@ -1388,6 +1388,23 @@ holds the context, a stopped timer included.**
   against 1780.
 - Seen 1× (2026-11-11).
 
+**A bar on one measure's share of another has room only when their errors
+come from different places.**
+- TestUploadPaceIsTheWaysUp (4114c8b70a) held the sending time the
+  body's pace missed under 0.6 of the time the buffers still held when
+  the body was written. Both are how full the buffers were, so the share
+  has no room on either side: on a busy machine a stall early in the
+  write takes the pace from buffers not yet full. It went red (#11518),
+  a39dd68a0d raised the bar to 0.85, and it went red at 0.86 on ubuntu
+  race CI (#11523, run 52816132691).
+- A slow link with a queue four times the buffers' size made it worse
+  (0.96 at most in 48 Linux -race runs, against 0.40), since what a stall
+  leaves out grows with what can be filled.
+- 83991eae6b checks each half for what it guarantees, each red 12 of 12
+  with its half broken by hand: the pace is within 0.6 to 1.7 of the real
+  one, and the sending told follows the pace.
+- Seen 1× (2026-12-31).
+
 **A new route or setting field is run against the guard tests that list
 every route and field, not only its own tests.**
 - f5e1b1091 (11-11) added POST /api/settings/context-cap-mode and
@@ -2534,6 +2551,15 @@ each one.
     file CI never runs, was red in 14 of 18 cases (#11962). A value
     added to a list the app shows: grep the tests and site/ for the
     list's last entry, and run each file that has it.
+  - 12-31, the same work a day later: 95ace455ce (31 files, +1007,
+    v0.1.8079) had no body at all, and four goals in one commit: an
+    all-models default for Dynamic groups, a model blocklist
+    (Group.Exclude), New group as a menu, and docs examples. New
+    group's click opened a menu instead of the editor. The commit
+    fixed the four GUI files it ran and left five red that click New
+    group and wait for the editor (#11983, d1fd78e080). `grep -l
+    rt-gnew internal/gui/tests` lists them all. When a control's click
+    starts doing something else, run every test that clicks it.
 - **What the daily logs taught, kept short.** From 10-08 to 11-15 this
   section kept a log of each day's misses and wins. The rules above
   hold most of it; what they don't say is below, one line each, with
