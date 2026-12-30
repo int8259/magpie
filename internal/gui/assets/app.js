@@ -616,7 +616,7 @@ function renderAgents() {
     const wide = (f) => f.label === "model" || f.label === "large" || f.label === "executor" || f.label === "planner";
     // a field with nothing to pick and nothing set isn't drawn (#1499)
     const none = (f) => (f.key === "effort" || toggled(f) || f.label === "subagents" || f.label === "gateway" || f.label === SUB_EFFORT || f.label === SUB_MODEL || f.label === AUTO_MODE || f.label === ADVISOR || f.label === MEMORIES || f.label === COMPACT_MODEL || f.label === "sign-in" || f.key === "small" || asideAccount(a, f)) && !f.options.length && !f.value;
-    const shownFields = a.fields.filter((f) => !(subLine(a) && f.key.startsWith("subagent")) && !grouped(a, f) && !none(f) && !codexOwnSub(a, f) && !codexRowed(a, f) && !hermesBot(f) && !ompAdvisorKey(f) && !protocolField(f));
+    const shownFields = a.fields.filter((f) => !f.wire && !(subLine(a) && f.key.startsWith("subagent")) && !grouped(a, f) && !none(f) && !codexOwnSub(a, f) && !codexRowed(a, f) && !hermesBot(f) && !ompAdvisorKey(f) && !protocolField(f));
     const tiers = tierMenu(a);
     if (tiers) shownFields.push(tiers);
     const sorted = shownFields.sort((x, y) => wide(y) - wide(x) || extra(x) - extra(y));
@@ -689,7 +689,7 @@ function renderAgents() {
       };
     } else if (mode === "panel") {
       sum = el("span", "ag-sum");
-      const main = sorted.find((f) => !extra(f) && !f.menu && !effortOf(f));
+      const main = sorted.find((f) => !extra(f) && !f.menu && !effortOf(f)) || a.fields.find((f) => f.wire && f.value);
       const opt = main && optionFor(main, main.value);
       // the model in words, its logo coming in beside them on hover
       const v = el("span", "v" + (main?.value ? "" : " empty"));
@@ -1774,7 +1774,8 @@ function sheet(box, open, done) {
 
 // startField: the field an agent's model is picked in (#1582)
 function startField(a) {
-  return a.fields.find((f) => f.key === "model" && f.options.length) || connectField(a);
+  const f = a.fields.find((f) => f.key === "model" && f.options.length) || connectField(a);
+  return f?.wire ? null : f;
 }
 
 // startButton picks the model an agent starts on, from the row (#834)
@@ -2524,7 +2525,7 @@ function connectPanel(a, { fields, fieldBtn }) {
   // what a new session starts on: optional, the agent's own last pick
   // unset; Codex's is the very value its /model picks, so one choice
   // the model it starts on is on the row; what goes with it here
-  if (fields && !a.fields.every((f) => f.wire)) {
+  if (fields) {
     // each setting named, as the tray panel's opened rows name them
     for (const b of fields.querySelectorAll(":scope > .field")) {
       const f = a.fields.find((x) => x.key === b.dataset.key);
@@ -15879,6 +15880,7 @@ function renderQuotas(lazy) {
   // the cards a provider's spend (spendCards, page.js) too
   const cards = withSpendCards(quotas);
   $("#quotaHead").hidden = !!cards && !cards.length;
+  $("#usageYear")?.classList.toggle("with-quotas", !!cards?.length);
   const pick = $("#quotaMode");
   pick.hidden = !quotas?.some((q) => !q.error && q.windows?.length);
   if (!pick.hidden) {
@@ -17073,11 +17075,16 @@ function loadPanelUse(quiet = false) {
   panelUseFlight = flight;
   return flight;
 }
-// the tab is shown: what it has is drawn, and read again if it is old
+// the tab is shown: what it has is drawn, and read again if it is old, but
+// not while a read is out. That one is what it will draw: a total clicked in
+// the menu bar (panelUseFocus) reads at its period before this runs, a
+// microtask later, and a read asked for meanwhile is kept and went again for
+// the same once the first was in (#4717). Whatever changes what is read (a
+// period, a provider, a day) asks for its own read.
 function panelUseShown() {
   if (mode !== "panel" || panelTab !== "stats") return;
   renderPanelUse();
-  if (!panelUse || performance.now() - panelUseAt > 5e3) loadPanelUse().catch(() => {});
+  if (!panelUseFlight && (!panelUse || performance.now() - panelUseAt > 5e3)) loadPanelUse().catch(() => {});
 }
 if (mode === "panel") {
   // requests come while it is looked at
@@ -17138,7 +17145,7 @@ function renderPanelUse() {
   const none = l && !l.total && !l.day;
   // why calls may be missing, in plugins/usage/page.js's words once it has run
   const unread = l?.unread && (self.logUnread?.(l.unread) || "—");
-  const out = [bar, el("p", "usage-note", (unread && !none ? unread + " " : "") + t("Calls through magpie or not; local rejections excluded from totals."))];
+  const out = [self.panelYearCard?.() || "", bar, el("p", "usage-note", (unread && !none ? unread + " " : "") + t("Calls through magpie or not; local rejections excluded from totals."))];
   if (!l) {
     out.push(el("span", "skeleton pu-sk"), el("span", "skeleton pu-sk"));
   } else if (none) {
@@ -21402,9 +21409,10 @@ function prefsKeep(s) {
 let prefsBase = {}, prefsQueue = Promise.resolve(), prefsQueued = 0, prefsDraw = false;
 function savePrefs(body, sure = {}) {
   const change = { ...Object.fromEntries(Object.entries(body).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(prefsBase[k]))), ...sure };
-  // the rows' keep is prefsBase itself: the next choice is made on this one,
-  // so a switch set back before its save has answered is sent too
-  Object.assign(prefsBase, change);
+  // Drawn rows share prefsBase, so they see the pending choice and
+  // can switch it back. Before that first draw, two choices both start
+  // from the last read. Moving their base would undo the first one.
+  if (rowsOf) Object.assign(prefsBase, change);
   if (Object.keys(change) + "" !== "theme") prefsDraw = true;
   prefsQueued++;
   // a save waiting its turn counts as under way

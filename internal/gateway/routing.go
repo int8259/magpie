@@ -1261,6 +1261,14 @@ func failureOf(c *candidate, status int, body []byte) string {
 		return failQuota
 	}
 	f := failureWords(status, raw, w)
+	if f == failCredit && status == 429 && antigravityPoolSpent(c, failQuota, raw) && !brokeWords.Match(w) {
+		// agy-tui puts the code insufficient_quota on a pool used up too, so
+		// the code alone read as the account out of credit and rested its
+		// other pool until this one's reset (#11935). The refusal is the
+		// model's pool, straight or through a relay, unless its words are of
+		// money
+		return failQuota
+	}
 	if f == failOther && unreached(c, status, raw) {
 		// no reply from the account's host: the way there, not the
 		// account (unreached.go)
@@ -4486,7 +4494,7 @@ func weighAs(p *provider.Provider, cs []candidate, model string, from provider.P
 // turn's mark, spreading a group's sessions, sending the rate limited back
 // and a group's heads.
 func routingOf(routing string) string {
-	if routing == "" || routing == provider.Manual || routes.Served(routing) {
+	if routing == "" || routing == provider.Manual || routing == provider.Dynamic || routes.Served(routing) {
 		return routing
 	}
 	return provider.Ordered
