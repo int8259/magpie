@@ -85,6 +85,7 @@ func (s *Server) codexBackend(w http.ResponseWriter, r *http.Request) {
 	if ownersClient(access.Caller(r.Context())) {
 		provider.SawCodexClient(r.Header)
 	}
+	var bareTurn []byte
 	rest := strings.TrimPrefix(r.URL.Path, CodexPath)
 	// a turn of Codex's own is read to codexBodyLimit, one for a magpie
 	// model held to the limit of every other route once it is named
@@ -362,7 +363,17 @@ func (s *Server) codexBackend(w http.ResponseWriter, r *http.Request) {
 			s.serveAgent(w, r, provider.Responses, body)
 			return
 		}
-		body, _ = codexInput(body, false)
+		// Only turns left on the client's own sign-in can opt in. Check
+		// the original items before native normalization can drop one.
+		if (kind == "" || kind == "collab_spawn") && model != "" &&
+			model != provider.CodexAutoReview && !apiKey(r.Header) &&
+			settings.Ref().CodexBareModelMiddleware && codexMappableTurn(body) {
+			// Native cleanup drops reasoning other providers can use.
+			// Defer it until the middleware has picked the route.
+			bareTurn = body
+		} else {
+			body, _ = codexInput(body, false)
+		}
 		// a compaction another provider sealed (Copilot's, native) is
 		// never relayed to the sign-in, which can't read it: a call
 		// beside the conversation goes without it, a turn is refused
@@ -395,11 +406,31 @@ func (s *Server) codexBackend(w http.ResponseWriter, r *http.Request) {
 		if body, stopped = s.toolLoopGuard(w, r, provider.Responses, body); stopped {
 			return
 		}
-		// Codex's own sign-in: the request hooks, not the middleware
+		// The native path always runs the request hooks.
 		w, body, hooked = gatewayHooks(w, r, provider.Responses, body)
 		defer hooked()
+		if bareTurn != nil {
+			if bytes.Equal(bareTurn, body) || codexMappableTurn(body) {
+				s.serveWithMiddleware(w, r, provider.Responses, body, body, true)
+				return
+			}
+			body, _ = codexInput(body, false)
+		}
 	}
 	s.codexUpstream(w, r, rest, body)
+}
+
+// A delta belongs to the backend that has its history. A sealed item or
+// compaction belongs to its writer. Neither can move on a model map alone.
+func codexMappableTurn(body []byte) bool {
+	return getIn(body, "previous_response_id").String() == "" && !hasSealedAgentMessage(body) &&
+		!anyInputItem(body, func(item []byte) bool {
+			switch getIn(item, "type").String() {
+			case "compaction_trigger", "compaction", "compaction_summary":
+				return true
+			}
+			return getIn(item, "encrypted_content").String() != ""
+		})
 }
 
 // summaryUnder is a summary request (one with a compaction_trigger) over

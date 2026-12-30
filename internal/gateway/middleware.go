@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/yetone/magpie/internal/access"
 	"github.com/yetone/magpie/internal/gwmw"
@@ -56,8 +57,15 @@ func (s *Server) serveAgent(w http.ResponseWriter, r *http.Request, from provide
 	}
 	w, body, hooked := gatewayHooks(w, r, from, body)
 	defer hooked()
+	s.serveWithMiddleware(w, r, from, entering, body, false)
+}
+
+// A bare Codex turn still belongs to the native relay unless onRequest
+// names a provider or group. Keep those runs for the mapped turn so the
+// request hooks, middleware and tool loop guard each run only once.
+func (s *Server) serveWithMiddleware(w http.ResponseWriter, r *http.Request, from provider.Protocol, entering, body []byte, bare bool) {
 	agents := gwmw.AgentsWanted(middlewareWanted)
-	if len(agents) == 0 {
+	if len(agents) == 0 && !bare {
 		if !bytes.Equal(body, entering) {
 			r = dropAsSent(r)
 		}
@@ -66,6 +74,7 @@ func (s *Server) serveAgent(w http.ResponseWriter, r *http.Request, from provide
 	}
 	info := gwmw.Info{Protocol: string(from), Model: modelOf(body), Stream: streamOf(body), Path: r.URL.Path, Agent: agentOf(r), Caller: pluginCaller(r.Context())}
 	var runs mwRuns
+	var pending []gwmw.Run
 	for _, a := range agents {
 		// the user's middleware runs before a route is begun: a wait
 		// magpie knows of (unrouted.go)
@@ -89,9 +98,44 @@ func (s *Server) serveAgent(w http.ResponseWriter, r *http.Request, from provide
 			writeError(w, from, turned.Status, turned.Message)
 			return
 		}
+		if bare {
+			pending = append(pending, run)
+			continue
+		}
 		var done func()
 		w, done = run.Wrap(w)
 		defer done()
+	}
+	if bare {
+		if modelOf(body) == info.Model {
+			native, _ := codexInput(entering, false)
+			s.codexUpstream(w, r, "/responses", native)
+			return
+		}
+		mapped, model, err := requestModel(body)
+		if err != nil {
+			writeError(w, from, http.StatusBadRequest, err.Error())
+			return
+		}
+		body = mapped
+		if !strings.Contains(model, "/") || !codexMappableTurn(body) {
+			writeError(w, from, http.StatusBadRequest, "Codex model mapping requires a provider or group and a complete turn")
+			return
+		}
+		if most := s.bodyLimitOf(); int64(len(body)) > most {
+			writeError(w, from, http.StatusRequestEntityTooLarge, overLimit(most).Error())
+			return
+		}
+		body, _ = codexInputAs(body, true, s.nativeCompactionFor(model))
+		r = agentTurn(r)
+		var kept func()
+		w, r, body, kept = previousResponse(w, r, from, body, s.prevMost(r))
+		defer kept()
+		for _, run := range pending {
+			var done func()
+			w, done = run.Wrap(w)
+			defer done()
+		}
 	}
 	if len(runs.tried) > 0 || len(runs.accounts) > 0 {
 		r = r.WithContext(context.WithValue(r.Context(), triedKey{}, runs))
