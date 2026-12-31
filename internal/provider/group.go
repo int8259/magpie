@@ -313,6 +313,9 @@ type Group struct {
 	// PatienceOff gives the agent the last one's error once each has been
 	// asked.
 	Patience int `json:"patience,omitempty"`
+	// RefusalRetries limits further tries after a safety refusal.
+	// Nil inherits the setting. Zero returns the first refusal.
+	RefusalRetries *int `json:"refusalRetries,omitempty"`
 	// WaitFull keeps a request on the member routing picked when that
 	// member's key or account is only full — its requests at once
 	// (MaxConcurrency) all out, or its minute's (MaxRPM) sent — rather
@@ -743,6 +746,10 @@ func cloneGroups(gs []Group) []Group {
 		g.Weights, g.WeightTenths, g.Caps, g.GroupEfforts = maps.Clone(g.Weights), maps.Clone(g.WeightTenths), maps.Clone(g.Caps), maps.Clone(g.GroupEfforts)
 		g.BehindAt = maps.Clone(g.BehindAt)
 		g.EffortMaps = renamedEffortMaps(g.EffortMaps, func(m string) string { return m })
+		if g.RefusalRetries != nil {
+			v := *g.RefusalRetries
+			g.RefusalRetries = &v
+		}
 		if g.IntentSure != nil {
 			v := *g.IntentSure
 			g.IntentSure = &v
@@ -3295,6 +3302,9 @@ func cleanGroup(g Group, f file, whole bool) (Group, error) {
 	g.ClassifyPrompt = strings.TrimSpace(g.ClassifyPrompt)
 	if n := utf8.RuneCountInString(g.ClassifyPrompt); n > MaxClassifyPrompt {
 		return Group{}, fmt.Errorf("a group's classifier prompt is at most %d characters, not %d", MaxClassifyPrompt, n)
+	}
+	if g.RefusalRetries != nil && *g.RefusalRetries < 0 {
+		return Group{}, fmt.Errorf("refusalRetries must be zero or more")
 	}
 	if g.IntentSure != nil && !(*g.IntentSure >= 0 && *g.IntentSure <= 1) { // NaN too
 		return Group{}, fmt.Errorf("a group's intent sure is from 0 to 1, not %g", *g.IntentSure)

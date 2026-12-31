@@ -1925,6 +1925,7 @@ func homeCands(cs []candidate, ms []provider.Member, order []Weighed, above []pr
 			m.Via = slices.Concat(above, m.Via)
 			cs[i].fast, cs[i].ultra = m.Fast, m.Ultra
 			cs[i].firstToken, cs[i].patience = innerFirstToken(m), innerPatience(m)
+			cs[i].refusalLimit = nestedRefusalLimit(m)
 			if i < len(order) {
 				order[i].Via = m.Groups()
 			}
