@@ -413,6 +413,9 @@ type Provider struct {
 	// (noteBusy): the agent is told, or the group's other members are
 	// asked (#1421). Off, the default, it is asked again as before.
 	RetryInPlaceOff bool `json:"retryInPlaceOff,omitempty"`
+	// RefusalRetries overrides Settings for safety refusals when no
+	// group on the way to this provider sets a limit (#11194).
+	RefusalRetries *int `json:"refusalRetries,omitempty"`
 	// RetryCount, RetryCodes and PassCodes are its own of Settings' (how
 	// many more times a failed request is asked again in place, the
 	// statuses asked again and those that go straight to the agent,
@@ -1578,6 +1581,10 @@ func (p *Provider) unshare() {
 		v := *p.MaxAccounts
 		p.MaxAccounts = &v
 	}
+	if p.RefusalRetries != nil {
+		v := *p.RefusalRetries
+		p.RefusalRetries = &v
+	}
 	if p.RetryCount != nil {
 		v := *p.RetryCount
 		p.RetryCount = &v
@@ -1766,6 +1773,7 @@ func accountSettings(a, pk Provider) Provider {
 	// in place (#1421)
 	a.LimitRestCap, a.RetryInPlaceOff = pk.LimitRestCap, pk.RetryInPlaceOff
 	// and how often and on what it is asked again (#10287)
+	a.RefusalRetries = pk.RefusalRetries
 	a.RetryCount, a.RetryCodes, a.PassCodes = pk.RetryCount, pk.RetryCodes, pk.PassCodes
 	// what it bills against the official price (#819): an account's editor
 	// sets it as a key provider's does (PaulT on Discord, Codex)
@@ -1991,6 +1999,9 @@ func SavePicks(p Provider) error { return save(p, true, stampEdits) }
 func saveKept(p Provider) error { return save(p, false, stampKept) }
 
 func save(p Provider, picked bool, stamps stampMode) error {
+	if p.RefusalRetries != nil && *p.RefusalRetries < 0 {
+		return errors.New("refusalRetries must be zero or more")
+	}
 	// a key given a Vertex AI provider is refused here, before normalize
 	// drops it: it would never be sent
 	if p.IsVertex() && len(p.Keys) > 0 {

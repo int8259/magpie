@@ -17,8 +17,8 @@ func TestProviderSaveKeepsPatience(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	for _, set := range []int{provider.PatienceOff, 150} {
-		if err := provider.Save(provider.Provider{ID: "or", Name: "OpenRouter", Chat: "https://example.invalid/v1", Key: "k", Patience: set}); err != nil {
+	for i, set := range []int{provider.PatienceOff, 150} {
+		if err := provider.Save(provider.Provider{ID: "or", Name: "OpenRouter", Chat: "https://example.invalid/v1", Key: "k", Patience: set, RefusalRetries: &i}); err != nil {
 			t.Fatal(err)
 		}
 		mux := http.NewServeMux()
@@ -31,6 +31,9 @@ func TestProviderSaveKeepsPatience(t *testing.T) {
 		got, err := provider.Find("or")
 		if err != nil {
 			t.Fatal(err)
+		}
+		if got.RefusalRetries == nil || *got.RefusalRetries != i {
+			t.Fatalf("refusalRetries after save: %v, want %d", got.RefusalRetries, i)
 		}
 		if got.Patience != set {
 			t.Fatalf("patience %d after the editor's save, want %d kept", got.Patience, set)

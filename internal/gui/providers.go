@@ -3994,6 +3994,10 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				if in.Patience == 0 && old != nil {
 					in.Patience = old.Patience
 				}
+				// Editing other fields keeps the CLI's refusal limit, including zero.
+				if old != nil {
+					in.RefusalRetries = old.RefusalRetries
+				}
 				// each account's own proxy likewise: {} clears them
 				if in.AccountProxies == nil && old != nil {
 					in.AccountProxies = old.AccountProxies
