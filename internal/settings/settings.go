@@ -1495,6 +1495,10 @@ type Settings struct {
 	// compacts on the old model first, and failed with it (#5395). ""
 	// leaves each compaction on the model it asks for.
 	DshCompactModel string `json:"dshCompactModel,omitempty"`
+	// CodexBareModelMiddleware lets onRequest map an otherwise native
+	// Codex turn to a provider or group before it uses the local sign-in.
+	CodexBareModelMiddleware bool `json:"codexBareModelMiddleware,omitempty"`
+
 	// CodexCompactModel is the model the gateway puts Codex's own
 	// compaction of its context on, when it is made by magpie (a model of
 	// magpie's, not a ChatGPT account's sealed one). "" leaves each on the

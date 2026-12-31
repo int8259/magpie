@@ -35,6 +35,29 @@ On both the Codex backend and `/v1/responses`, `serveCodexInput` keeps the `comp
 
 Only requests agents send go through `serveAgent`. magpie's own requests (thread titles, the router's classifier, the search and vision stand-ins) call `serve` directly. A search or an image's description asked while an agent's request is served is made on that request's context, and takes the request's middleware off it (`ownAsk`): the runtimes are the request's, which one goroutine may use at a time (moejs), and `Run` has no lock to hold callers to it, and these asks go beside it and each other, so images described at once ran `onProvider` on one runtime and the gateway died of `concurrent map read and map write`. Nor does the hooks' `ctx` describe them: a description's body is Chat and a search's Anthropic, whatever `ctx.protocol` names, and `ctx.model` and `ctx.stream` are the agent's (#3695, `TestImagesDescribedWithoutTheAgentsMiddleware`, `TestSearchesWithoutTheAgentsMiddleware`). Middleware sees bodies before redaction, which still applies upstream, through the `redact` plugin's masker; masking asked for with no masker serving sends nothing ([Plugin runtime](plugin-runtime.md)).
 
+## Bare Codex turns
+
+Codex's own ChatGPT sign-in normally relays a bare model such as `gpt-5.5`
+without JS middleware. Set `"codexBareModelMiddleware": true` in settings.json
+to let enabled middleware see those lead and `collab_spawn` requests too.
+This gives those plugins access to the request body even if no model matches.
+
+After account and masking routes, the tool loop guard and gateway hooks,
+`onRequest` may reject the turn or change the model to a provider or group
+(e.g. `office/codex/gpt-5.5`). A mapped turn uses the same middleware runs for
+routing and the response. Native-only reasoning cleanup waits for the
+routing decision. An incomplete target or another bare name fails with HTTP 400.
+If the model stays the same the native relay keeps the pre-middleware body
+and skips response wrapping. A missing or failing mapper can therefore
+still use the local sign-in. This option does not enforce a remote-only policy.
+
+Native compaction, sealed agent messages, encrypted history, unexpanded
+`previous_response_id` deltas, API-key requests and side calls keep their
+existing routes. WebSocket turns reconstructed as full requests are eligible.
+Already routed turns (including Codex account pools) keep the usual chain.
+See [codex_backend.go](../../internal/gateway/codex_backend.go) and
+[TestCodexBareModelMiddleware](../../internal/gateway/codex_bare_middleware_test.go).
+
 ## Routings and usage rows
 
 `Points()` is the gateway's observer for both (`plugins/middleware` registers it with `usage.Observe`; only the gateway process serves it). While served it looks at the loaded modules once a second and registers each strategy as `<short name>/<name>`: the package's short name, or a file's base name less `.middleware`/`.gateway` and its extension. A reload or the module going off removes them, and a pool routed by one no plugin serves is tried in its listed order (`routingOf`).
