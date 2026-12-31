@@ -1007,7 +1007,9 @@ model alone; kautism on Discord); a group magpie found (`auto/<model>`,
 one model several providers serve) is the key's when it may use every
 provider's model in it. A key that names accounts and no model may use a
 group of yours made only of those accounts' providers' models, as it may
-every such model. A bare name that is both a group of yours and a model
+every such model. A key that names a group and accounts may use that group on
+those accounts, and none of their providers' other models (falconzyx,
+#12105): list `<provider>/*` too for those. A bare name that is both a group of yours and a model
 the key may use is that model for the key. A key with no models
 listed may use every model.
 
@@ -2943,8 +2945,8 @@ each of these groups ordered by the share used.
   Tool calls within a turn, and a conversation kept where it is by Stays:
   Session or Strict, aren't counted in the five. One
   resting after a failure goes behind the others, as in any routing.
-  Replies that aren't streamed tell no speed, and a restart starts the
-  measuring over. Images, videos, speech, transcriptions, embeddings and
+  Replies that aren't streamed tell no speed. What was measured outlasts a
+  restart. Images, videos, speech, transcriptions, embeddings and
   rerank tell none either: for them Speed first keeps the list order, and
   no request is spent on measuring. A decision (System One) goes by the
   speed the model's chats told, with none spent on measuring too. The
@@ -3017,6 +3019,15 @@ each of these groups ordered by the share used.
   questions scored apart. A model with no score yet is placed by its
   price, reasoning, size and age. What a model costs counts separately: a
   turn a cheaper member is good enough for goes to the cheaper one.
+  magpie then corrects those scores with your own turns: a model whose
+  answers you call wrong, or that loops or is stopped, loses ground for
+  that kind of task, and one whose turns go well gains a little. It wears
+  off over some weeks, and removing `dynamic-learned.json` starts it over.
+  Speed is measured on your own answers too. A model as good as the one
+  picked whose speed isn't known gets one turn in five to be timed, and from
+  then on is weighed by how fast it was. Only the start of a turn that is
+  streamed, isn't a retry and has no cache to lose is used for it, and the
+  Routing page says so on that turn.
   The group needs a classifier; picking Dynamic in the editor picks a
   small one, which you can change. If the classifier fails or is slow,
   magpie judges the turn itself and the turn goes on. The agent's tool
@@ -6335,6 +6346,11 @@ The gateway and usage:
 - `turn-rules.json` — what a smart group's rules decided for each
   conversation (its rule, reasoning and who answered it), so a turn after a
   restart keeps the member and reasoning its cache is under
+- `dynamic-learned.json` — how your turns went with each model on each kind
+  of task, for Dynamic routing: numbers and model names, nothing of what was
+  said, sent nowhere
+- `speeds.json` — how fast each model at each account answered lately, for
+  Dynamic and Speed first: account ids, model names and numbers, sent nowhere
 - `vision-cache.jsonl` — successful inline-image descriptions reused after a
   restart (0600); `vision-cache.jsonl.lock` serializes writers during handover
 - `served.json` — when each account and key last answered
