@@ -736,6 +736,25 @@ fail on before it lands.**
   write both numbers in the body.
 - Seen 1× (2026-12-14).
 
+**An allocation budget is measured on the biggest machine users have,
+and what it grew by is in each body that grows it.**
+- 4b1f9c7fb3 (12-21) held internal/gateway's init to 200,000 bytes at
+  157,696. Six days later it was 202–203K in WSL with 32 CPUs (#11653)
+  and 201,048 on linux/arm64 (#11752), while CI's small runners stayed
+  green. sync.Pool's per-P slots grow with the CPU count: on mote the
+  same tree was 189,784 at the default and up to 199,352 at
+  GOMAXPROCS=32. Nobody saw the 35 KB arrive, because no body said what
+  its patterns added.
+- The fix was a cost paid 1,319 times: every lazyre.New made a 64-byte
+  RE and grew one slice. 445d39fa0e made an RE 48 bytes until it is
+  used and dropped the slice. That took 18 KB off the gateway's init,
+  where szoxidy's two tables (3943e284a3) had taken 2.75 KB.
+- Run an init or alloc budget at GOMAXPROCS=32 as well as the default.
+  A change that adds package-level patterns or tables writes the bytes
+  it added. When a budget goes red, profile the init before trimming
+  tables one by one: the biggest line is usually a per-item cost.
+- Seen 1× (2026-12-31).
+
 **A suite's log is kept whole until its reds are named.**
 - 5b12407e8 (10-17) piped a full run through tail, lost which
   internal/gateway test failed at 2559s, and shipped with an unnamed red.
@@ -1128,6 +1147,19 @@ it lands.**
   Work that can start at any time is counted under a mutex with a
   channel closed at zero.
 - Seen 1× (2026-12-11).
+
+**A test made heavy to reach a limit is timed under -race, against the
+race step's 8 minutes, before it lands.**
+- 2ce773d823 (12-31) gave each of TestDeepVendorReply's 120 cases a
+  million levels of JSON. Its record ran them on macOS without -race.
+  CI's race step runs internal/gateway in chunks with
+  `-test.timeout=8m`, and the test had run 7m44s when its chunk timed
+  out (run 52946968037, #12055). On mica under -race, a quarter of the
+  depth still took 720 s for it and TestDeepRequestBody together.
+- Size such a test to what proves the limit: here the stack it leaves
+  shrinks with the text, so a red still ends the binary. Time it with
+  `go test -race -run` before pushing.
+- Seen 1× (2026-12-31).
 
 **A goroutine that outlives its request takes the swappable values it
 reads when it starts.**

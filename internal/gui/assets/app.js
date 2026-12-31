@@ -364,8 +364,10 @@ const CHECK = "m3.5 8.5 3 3 6-7";
 const CROSS = "M4.5 4.5l7 7M11.5 4.5l-7 7";
 const PLUS = "M8 3.5v9M3.5 8h9";
 const HEART = "M8 13.2S2.5 9.9 2.5 6.1A2.8 2.8 0 0 1 8 5a2.8 2.8 0 0 1 5.5 1.1C13.5 9.9 8 13.2 8 13.2Z";
-// internal/gui/providers.go's sponsorMail, the one mailto: /api/open opens
-const SPONSOR_MAIL = "mailto:yetoneful@gmail.com?subject=Sponsoring%20magpie";
+// Become a sponsor: usemagpie.ai with the address to write to open, as a
+// mailto: does nothing on a computer with no mail app
+const SPONSOR_URL = "https://usemagpie.ai/#become-a-sponsor";
+const askSponsor = () => (web ? window.open(SPONSOR_URL, "_blank", "noopener") : api("open", { url: SPONSOR_URL }).catch(() => {}));
 const OUT = "M6.5 3.5h-3v9h9v-3M9 3.5h3.5V7M12.5 3.5 7.5 8.5";
 const PLAY_ICON = "M5.5 3.75v8.5L12.25 8z";
 const COPY_ICON = "M5.5 5.5V3.5h7v7h-2M3.5 5.5h7v7h-7z";
@@ -2941,7 +2943,8 @@ function importButton(a) {
   b.onclick = (ev) => {
     ev.stopPropagation();
     // the host's own app, even from a browser on another machine
-    api("open", { url: a.import }).then(() => status(t("Sent to {name}: confirm adding magpie there", a), "ok"), statusErr);
+    // Lody's own command on a server adds it, with nothing to confirm (said)
+    api("open", { url: a.import }).then((d) => status(t(d?.said || "Sent to {name}: confirm adding magpie there", a), "ok"), statusErr);
   };
   return b;
 }
@@ -6036,14 +6039,16 @@ function asideAccount(a, f) {
 // magpie: its Default in the field it is connected through (Set("") takes
 // out what magpie wired in), or a model of its own it asks its vendor for
 // directly (Claude Code's own, which unroutes it). From one of its own
-// models already, the pick doesn't move it off magpie.
+// models already, the pick doesn't move it off magpie. A wire field is the
+// connection itself, which no pick beside it takes away: Claude Desktop's
+// opus tier put back to Not set asked to take Desktop off magpie.
 function leavesMagpie(a, field, value, opt) {
   if (a?.native || !a?.wired || !connectable(a)) return false;
   // Reasonix restores each role separately; either role can keep its provider.
   if (kindOf(a) === "reasonix" && value === "") {
     return !!optionFor(field, field.value)?.ref && !a.fields.some((f) => f !== field && optionFor(f, f.value)?.ref);
   }
-  if (field !== (startField(a) || connectField(a))) return false;
+  if (field !== (a.fields.find((f) => f.wire) || startField(a) || connectField(a))) return false;
   if (optionFor(field, field.value)?.direct) return false;
   // joined (Kimi Code): a model of its own moves the lead alone, and
   // magpie's models stay in its list, connected
