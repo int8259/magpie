@@ -94,6 +94,8 @@ const providerUsage = `usage:
                                           upstream-providers=on, on a Remote magpie, names its models by the
                                           provider serving each there (Claude · Office › RelayA); off, the
                                           default, as that magpie's own list names them
+                                          refusalRetries=N after a safety refusal (0 stops, default inherits).
+                                          A routing group's own limit takes precedence.
                                           patience=2m keeps a request to it alone (not through a group) that long
                                           while it is busy or briefly rate limited, asking again after a pause
                                           (at most 4m); patience=off hands the agent the error at once;
@@ -1317,6 +1319,9 @@ func showProviderAsking(p provider.Provider, ask bool) error {
 		name += faint.Render("  custom")
 	}
 	fmt.Println(" ", name)
+	if p.RefusalRetries != nil {
+		kv("refusalRetries", strconv.Itoa(*p.RefusalRetries))
+	}
 	kv("chat", p.Chat)
 	kv("responses", p.Responses)
 	kv("anthropic", p.Anthropic)
@@ -1836,6 +1841,12 @@ func applyPairs(p *provider.Provider, pairs []string) error {
 				return fmt.Errorf("socket=auto|on|off|default, not %q", v)
 			}
 			p.Socket = s
+		case "refusalretries", "refusal-retries":
+			n, err := refusalRetriesArg(v)
+			if err != nil {
+				return err
+			}
+			p.RefusalRetries = n
 		case "patience":
 			// how long a request to the provider alone is kept while it
 			// is busy, as a group's Patience (zoecats on Discord)

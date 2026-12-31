@@ -904,6 +904,9 @@ A signed-in account's model list exists only at its vendor (the ChatGPT backend'
 
 ## Runtime path
 
+`magpie provider set <id> refusalRetries=N` sets how many safety refusals a request may pass before this provider’s refusal ends it (#11194). Zero stops on the first refusal from this provider. `default` removes the override. A group’s explicit limit wins. See [gateway routing](gateway-routing.md).
+
+
 1. **Add.** The Providers page adds a key provider through `Add` or `Save`, or an account through `StartSignIn`. An agent signed in on its own is found by `Accounts` with no step from the user.
 2. **Resolve.** The gateway calls `provider.Resolve` or `GroupFor` with the model name, then plans candidates over the provider's keys or accounts.
 3. **Sign.** For each try, `Sign` gives the request its auth. A token about to expire is refreshed first, and the rotated tokens go back to their one holder: the agent's store, or `logins.json` for an account standing behind it.

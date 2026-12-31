@@ -93,3 +93,63 @@ func TestScopedRefusalHandover(t *testing.T) {
 		t.Fatalf("%d %d/%d: %s", code, a.n, b.n, body)
 	}
 }
+
+func setProviderRefusalLimit(t *testing.T, id string, n int) {
+	t.Helper()
+	p, err := provider.Find(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.RefusalRetries = &n
+	if err := provider.Save(*p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestScopedRefusalProviderKeys(t *testing.T) {
+	for _, n := range []int{0, 1, 2} {
+		fresh(t)
+		refusalRetries(t, 1)
+		keys := keyedClaude(t, "k1", "k2")
+		setProviderRefusalLimit(t, "a", n)
+		code, body := sendTo(New(), "/v1/messages", messagesAsk)
+		if len(*keys) != n+1 || (n < 2 && !handedBack(code, body)) || (n == 2 && !strings.Contains(body, "from b")) {
+			t.Fatalf("budget %d: keys %v, status %d: %s", n, *keys, code, body)
+		}
+	}
+}
+
+func TestScopedRefusalProviderGroup(t *testing.T) {
+	zero, two := 0, 2
+	for _, tc := range []struct {
+		name                string
+		group               *int
+		first, second, want int
+	}{
+		{"group stops", &zero, 2, 2, 1},
+		{"group allows", &two, 0, 0, 3},
+		{"provider stops", nil, 0, 2, 1},
+		{"second counts first", nil, 2, 1, 2},
+		{"providers allow", nil, 2, 2, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fresh(t)
+			refusalRetries(t, 1)
+			a := &scripted{replies: []reply{{400, "application/json", qoderBlocked}}}
+			b := &scripted{replies: []reply{{400, "application/json", qoderBlocked}}}
+			c := &scripted{replies: []reply{{200, "text/event-stream", chatFromB}}}
+			scriptedOn(t, "a", provider.Chat, a)
+			scriptedOn(t, "b", provider.Chat, b)
+			scriptedOn(t, "c", provider.Chat, c)
+			setProviderRefusalLimit(t, "a", tc.first)
+			setProviderRefusalLimit(t, "b", tc.second)
+			if err := provider.SaveGroup(provider.Group{Name: "G", Routing: provider.Ordered, Members: []string{"a/m", "b/m", "c/m"}, RefusalRetries: tc.group}); err != nil {
+				t.Fatal(err)
+			}
+			code, body := sendTo(New(), "/v1/responses", codexAsk)
+			if a.n+b.n+c.n != tc.want || (tc.want < 3 && code != 400) || (tc.want == 3 && (code != 200 || !strings.Contains(body, "from b"))) {
+				t.Fatalf("calls %d/%d/%d, want %d, status %d: %s", a.n, b.n, c.n, tc.want, code, body)
+			}
+		})
+	}
+}

@@ -26,3 +26,8 @@ func checkRefusalSetting(t *testing.T, set func(string) error, field **int) {
 		}
 	}
 }
+
+func TestScopedRefusalProviderCLI(t *testing.T) {
+	var p provider.Provider
+	checkRefusalSetting(t, func(pair string) error { return applyPairs(&p, []string{pair}) }, &p.RefusalRetries)
+}

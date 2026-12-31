@@ -5483,6 +5483,9 @@ func nestedRefusalLimit(m provider.Member) *int {
 func (c *candidate) refusalAsksAgain(group *int, refused int) bool {
 	limit := tighterRefusalLimit(group, c.refusalLimit)
 	if limit == nil {
+		limit = c.p.RefusalRetries
+	}
+	if limit == nil {
 		limit = settings.Ref().RefusalRetries
 	}
 	return limit == nil || *limit < 0 || refused < *limit
