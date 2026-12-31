@@ -48,6 +48,7 @@ const groupUsage = `usage:
                                           effort=auto (the classifier picks each turn's reasoning; needs classifier=),
                                           effort=agent (the agent's again), classifier=<provider/model>|group/<id>
                                           (or several, a,b: b asked when a can't answer),
+                                          refusalRetries=N (after a safety refusal, 0 stops, default inherits),
                                           intent-sure=<0…1> (how sure the classifier must be of an intent for it
                                           to count; 0 takes its likeliest however unsure, "none of these" never
                                           counting; empty is the 0.4 groups have always asked),
@@ -251,6 +252,18 @@ var staysNames = []struct {
 	{provider.AffinityTurn, "turn", []string{"within-a-turn"}},
 	{provider.AffinityOff, "off", []string{"none", "never"}},
 	{provider.AffinityStrict, "strict", []string{"strict-session", "never-move"}},
+}
+
+func refusalRetriesArg(v string) (*int, error) {
+	v = strings.TrimSpace(v)
+	if strings.EqualFold(v, "default") {
+		return nil, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return nil, fmt.Errorf("refusalRetries expects a nonnegative count or default, got %q", v)
+	}
+	return &n, nil
 }
 
 func parseRouting(v string) (string, error) {
@@ -701,6 +714,12 @@ func applyGroupPairs(g *provider.Group, pairs []string, resolve func(string) (st
 				}
 				g.Exclude = slices.Delete(g.Exclude, i, i+1)
 			}
+		case "refusalretries", "refusal-retries":
+			n, err := refusalRetriesArg(v)
+			if err != nil {
+				return err
+			}
+			g.RefusalRetries = n
 		case "routing", "strategy":
 			g.Routing, err = parseRouting(v)
 		case "goal", "dynamic-goal":
@@ -977,7 +996,7 @@ func applyGroupPairs(g *provider.Group, pairs []string, resolve func(string) (st
 				g.Review, err = pickMember(g.Members, v)
 			}
 		default:
-			return fmt.Errorf("unknown field %q (fields: name, note, models, models+, models-, exclude, exclude+, exclude-, routing, goal, floor, escalate, offload, pick, review, stays, context, levels, family, effort, classifier, intent-sure, classify-prompt, classify-image, wait-full, fast, ultra, speed, standard, rule-only, weight, cap, listed; magpie group help)", k)
+			return fmt.Errorf("unknown field %q (fields: name, note, models, models+, models-, exclude, exclude+, exclude-, routing, refusalRetries, goal, floor, escalate, offload, pick, review, stays, context, levels, family, effort, classifier, intent-sure, classify-prompt, classify-image, wait-full, fast, ultra, speed, standard, rule-only, weight, cap, listed; magpie group help)", k)
 		}
 		if err != nil {
 			return err
@@ -1714,6 +1733,9 @@ func showGroup(g provider.Group) error {
 	fmt.Println(" ", head)
 	if g.Note != "" {
 		kv("note", g.Note)
+	}
+	if g.RefusalRetries != nil {
+		kv("refusalRetries", strconv.Itoa(*g.RefusalRetries))
 	}
 	if g.Routing == provider.Manual {
 		kv("routing", "manual"+muted.Render("  every request to "+g.Picked()+"; magpie group pick "+g.ID+" <model> picks another"))

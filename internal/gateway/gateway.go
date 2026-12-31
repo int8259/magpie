@@ -6311,7 +6311,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		// the last of a strict conversation's own isn't, for a refusal,
 		// while Strict left others out (strictLeft)
 		refusedLast := last && len(strictLeft) == 0
-		if !pass && handsOver(streams, refusedLast || noRetell && len(otherThanClaudeAccounts(cands[i+1:])) == 0, wantWhole || reviewed, from, refusals) {
+		canRetryRefusal := c.refusalAsksAgain(g.RefusalRetries, refusals)
+		if !pass && handsOver(streams, refusedLast || noRetell && len(otherThanClaudeAccounts(cands[i+1:])) == 0, wantWhole || reviewed, from, canRetryRefusal) {
 			// reasoning that went through as it came, and a refusal after
 			// it with nothing yet said: the next candidate answers in the
 			// same stream (refusalHandover; yhwangl on X)
@@ -7826,7 +7827,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			if hw.xai.content {
 				refusals++
 			}
-			if hw.xai.content && !refusalAsksAgain(refusals) {
+			if hw.xai.content && !canRetryRefusal {
 				cands = cands[:i+1]
 			} else if last && len(strictLeft) > 0 && hw.mayAskAgain() {
 				cands, strictLeft = append(slices.Clip(cands), left(strictLeft)...), nil
@@ -7842,8 +7843,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// the member's filter refused beside its thinking: its
 			// reasoning is held again (holdsThinking, #4512)
 			s.thoughtRefused(&c)
-			if !refusalAsksAgain(refusals) {
-				// asked as many times as Settings' RefusalRetries lets a
+			if !canRetryRefusal {
+				// asked as many times as the refusal limit lets a
 				// refusal be: nobody else is, and the agent has it now
 				cands = cands[:i+1]
 				last = true

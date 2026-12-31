@@ -58,8 +58,8 @@ var errHandedOver = errors.New("refused: handed to the next candidate")
 // reply wanted whole is held to its end anyway (wantWhole). A Gemini
 // stream is not joined: its chunks carry no index to move and nothing
 // says where one reply ends and the next begins.
-func handsOver(streams, last, wantWhole bool, from provider.Protocol, refusals int) bool {
-	if !streams || last || wantWhole || !refusalAsksAgain(refusals+1) {
+func handsOver(streams, last, wantWhole bool, from provider.Protocol, canRetryRefusal bool) bool {
+	if !streams || last || wantWhole || !canRetryRefusal {
 		return false
 	}
 	return from == provider.Chat || from == provider.Anthropic || from == provider.Responses

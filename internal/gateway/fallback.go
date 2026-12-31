@@ -113,6 +113,8 @@ type candidate struct {
 	// members' busy failures, the group asked for only those that set none;
 	// 0 falls back to the asked group's Waits, PatienceOff skips replan
 	patience int
+	// The smallest refusal limit on the way through nested groups.
+	refusalLimit *int
 	// member is the member of the group asked for it is of, as the group
 	// spells it (Member.Path[0]): a group in the group is one member.
 	// place is that member's place in the group's list, 1 for its first,
@@ -1146,6 +1148,7 @@ func planLevel(root, g provider.Group, ms []provider.Member, depth int, from pro
 				l[i].firstToken = innerFirstToken(*m)
 				l[i].redact = m.Masking()
 				l[i].patience = innerPatience(*m)
+				l[i].refusalLimit = nestedRefusalLimit(*m)
 				l[i].caps = caps
 				l[i].amounts = m.Amounts
 				l[i].rerouted = rerouted
@@ -5459,13 +5462,30 @@ func (h *holdWriter) handBack() bool {
 	return true
 }
 
-// refusalAsksAgain says whether a request refused n times by the vendor's
-// safety filter is asked of the next account or member left: as many
-// times as Settings' RefusalRetries says, every one left when it is unset
-// (#248).
-func refusalAsksAgain(n int) bool {
-	retries := settings.Ref().RefusalRetries
-	return retries == nil || *retries < 0 || n <= *retries
+// A nested group may tighten the limit, never lift an outer group's cap.
+func tighterRefusalLimit(a, b *int) *int {
+	if a == nil || b != nil && *b < *a {
+		return b
+	}
+	return a
+}
+
+func nestedRefusalLimit(m provider.Member) *int {
+	var limit *int
+	for _, g := range m.Via {
+		limit = tighterRefusalLimit(limit, g.RefusalRetries)
+	}
+	return limit
+}
+
+// Count refusals across the request, including those on earlier members.
+// Decide once, before streaming, so handover and the final refusal agree.
+func (c *candidate) refusalAsksAgain(group *int, refused int) bool {
+	limit := tighterRefusalLimit(group, c.refusalLimit)
+	if limit == nil {
+		limit = settings.Ref().RefusalRetries
+	}
+	return limit == nil || *limit < 0 || refused < *limit
 }
 
 // release sends a held reply after all: nobody else is left to try.
