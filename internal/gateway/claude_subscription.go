@@ -5284,10 +5284,13 @@ type lockedWriter struct{ run *subscriptionRun }
 func (w *lockedWriter) Write(p []byte) (int, error) {
 	// the interactive mode's helper says on its own line why it ended,
 	// then Claude Code's screen row by row (claudetui.Run): the user's
-	// folders and secrets taken out (logSafe), as a one-off run's are
+	// folders and secrets taken out (logSafe), as a one-off run's are. A
+	// screen can show the conversation: none of it with Show request
+	// content off (kept_words.go)
 	if bodyHas(p, "claude-tui: ") {
+		hide := HidesRequestText()
 		for _, l := range strings.Split(string(p), "\n") {
-			if why, ok := strings.CutPrefix(l, "claude-tui: "); ok {
+			if why, ok := strings.CutPrefix(l, "claude-tui: "); ok && !(hide && strings.HasPrefix(why, "screen| ")) {
 				log.Printf("claude: %s", logSafe(why))
 			}
 		}
@@ -5811,6 +5814,16 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 			r.mu.Lock()
 			atOnce := time.Since(r.answeredAt) < sameMessageGap
 			r.mu.Unlock()
+			if len(args) == 0 || string(args) == "null" {
+				// Its input isn't written yet (#4611): it is held back
+				// from now on, so its message tells it whole even when
+				// that message is read before the call's own turn below
+				// (#12082). Marked only then, a message read first was
+				// taken for one left out and the call was told by nothing.
+				pmu.Lock()
+				unheard[id] = true
+				pmu.Unlock()
+			}
 			time.AfterFunc(callFirst, func() {
 				defer contained("a call Claude Code made before its message")
 				pmu.Lock()

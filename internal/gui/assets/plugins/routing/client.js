@@ -874,7 +874,7 @@ function routingPage(part) {
   // it (HINTS): the steps' "It said", and the row of a try gone on from
   const saidOf = (tr) => {
     const e = typeof tr.error === "string" ? tr.error : "", hint = e && HINTS.find((h) => e.endsWith(" — " + h));
-    return { said: hint ? e.slice(0, -(hint.length + 3)) : e, hint };
+    return { said: hint ? e.slice(0, -(hint.length + 3)) : t(e), hint };
   };
   // a row the request went on from: its status, magpie's reading of the
   // failure when it has a kind (a proxy down, a rate limit) and the vendor's
@@ -1359,7 +1359,7 @@ function routingPage(part) {
       : t("magpie hasn't routed this request yet, so who takes it isn't picked yet.");
     const held = capHeldSaid(r.capHeld, r.capHeld && who(r.capHeld));
     if (held) return held.long;
-    if (r.error) return t("Nothing took this request: {error}", { error: r.error });
+    if (r.error) return t("Nothing took this request: {error}", { error: t(r.error) });
     return t("Nothing could take {model}.", { model: r.model });
   }
 
@@ -3067,7 +3067,9 @@ function routingPage(part) {
   function show(c) {
     capLo = !!c.lo;
     if (c.s.card) { cap.replaceChildren(c.s.card()); setTip(cap, c.s.parts); }
-    else { cap.replaceChildren(...partEls(c.s.parts)); cap.removeAttribute("title"); }
+    // in one element: the caption is a flex box, which made each part a
+    // column of its own and dropped the space beside an account's name
+    else { cap.replaceChildren(partsEl("span", "", c.s.parts)); cap.removeAttribute("title"); }
     rerun(cap, "in", "rtin"); capAt = performance.now();
     if (capHold.h) capHeld();
   }
@@ -3765,15 +3767,20 @@ function routingPage(part) {
       chev.append(svg(CHEV, 12, 1.7));
       cutTip(st);
       cutTip(pk);
+      const flow = el("button", "rt-flow-b");
+      flow.type = "button";
+      flow.append(svg(FLOW, 14, 1.5));
+      flow.onclick = () => openGroupFlow(s.gid);
       // a route's heading has its provider's logo, a group's the fan
-      li.append(info.route && info.icon ? icon(info.icon) : svg(FAN, 14, 1.5), name, id, n, mode, chev, st, tg, pk);
+      li.append(info.route && info.icon ? icon(info.icon) : svg(FAN, 14, 1.5), name, id, n, mode, flow, chev, st, tg, pk);
       li.classList.toggle("rt-route", !!info.route);
       li.tabIndex = 0;
       li.setAttribute("role", "button");
-      s = { li, name, id, mode, n, st, tg, pick: pk, wire: path(), key, sub: true };
-      // its name opens the group's editor instead, or its provider's (leads)
-      li.onclick = (e) => { if (!e.target.closest?.(".rt-open")) toggleSub(s); };
-      li.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && !e.target.closest?.(".rt-open")) { e.preventDefault(); toggleSub(s); } };
+      s = { li, name, id, mode, n, st, tg, flow, pick: pk, wire: path(), key, sub: true };
+      // its name opens the group's editor instead, or its provider's
+      // (leads), and the button by a dynamic group's its Model flow
+      li.onclick = (e) => { if (!e.target.closest?.(".rt-open, .rt-flow-b")) toggleSub(s); };
+      li.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && !e.target.closest?.(".rt-open, .rt-flow-b")) { e.preventDefault(); toggleSub(s); } };
       subs.set(key, s);
     }
     s.up = d ? key.slice(0, key.lastIndexOf(">")) : null;
@@ -3792,6 +3799,11 @@ function routingPage(part) {
     else leads(s.name, "provider", pid, pid ? t("Open {name} in Providers", { name: nm }) : "");
     // a provider with one key on routes nothing: no way to name
     setText(s.mode, info.lone ? "" : t(modeOf(info.routing || "")[0]));
+    // a group that picks a model each turn shows how its picks went
+    s.gid = gid || info.id;
+    s.flow.hidden = info.routing !== "dynamic";
+    setAttr(s.flow, "title", t("Model flow"));
+    setAttr(s.flow, "aria-label", t("Model flow of {name}", { name: nm }));
     s.rules = info.route ? t("Sent by {agents}", { agents: info.agents.join(", ") })
       : info.rules ? t(info.rules === 1 ? "1 rule" : "{n} rules", { n: info.rules }) : "";
     return s;
@@ -5530,6 +5542,12 @@ function routingPage(part) {
       // what masking kept from the vendor, its record a click away
       if ((r.masked?.n || r.masked?.warned || r.masked?.unread) && !rp) logHead.append(maskedBadge(r.masked));
       logHead.append(el("span", "grow"));
+      // the session it is of, as a trace of the models it went between
+      if (!rp && r.group && (groupSession(r) || r.conv)) {
+        const flow = el("button", "text rt-flow-open", t("Model flow"));
+        flow.onclick = () => openFlow(logR);
+        logHead.append(flow);
+      }
       if (!rp && r.done) {
         const usage = el("button", "text", t("View usage"));
         usage.dataset.feature = "usage"; // it opens on the Usage page
@@ -5969,7 +5987,7 @@ function routingPage(part) {
     if (lone) items.push([t("{name} has no fallback, so nothing took over.", { name: lone.name }), "aside fallback-none", { model: lone.id }, lone.w]);
     const heldSaid = r.done && !r.tries.length && capHeldSaid(r.capHeld, r.capHeld && who(r.capHeld));
     if (heldSaid) items.push([heldSaid.long, "bad"]);
-    else if (r.done && !r.tries.length) items.push([t("Nothing was tried: {error}", { error: r.error || r.status }), "bad"]);
+    else if (r.done && !r.tries.length) items.push([t("Nothing was tried: {error}", { error: t(r.error || "") || r.status }), "bad"]);
     // one magpie held too long before routing it was stopped, and what
     // held it saved to a report (the app's log goes only to stderr, which
     // its user can't reach): its line copies it. Its name rides as the
@@ -6163,6 +6181,62 @@ function routingPage(part) {
     cur = r;
     sync(true); renderAll();
     say(toldOf(r, leadWhy(r)));
+  }
+
+  // ---------- Model flow: a session as a trace of its models ----------
+
+  // flow.js draws it, read as the first one is opened; what it tells of a
+  // request it tells in this page's words, from flowBox
+  const FLOW = "M2 4.25h6M5.5 8h6M10 11.75h4";
+  const TASKS = { qa: "question", simple_edit: "small edit", coding: "coding", debug: "debugging", architecture: "architecture", refactor: "refactoring", general: "general" };
+  // flowAsk names what to draw: the session of r, or the conversation of a
+  // request whose agent names no session, and which group's it was opened
+  // from; r itself is what is picked in it
+  const flowAsk = (r, gid = r.group?.id || "") => {
+    return { agent: r.agent || "", session: groupSession(r), conv: r.conv || "", only: r.id, gid, pick: r.id, seed: [r], name: sessionName(r) || `${agentName(r.agent)} · ${clock(r.time)}` };
+  };
+  const flowKey = (a) => JSON.stringify([a.agent, a.session, a.session ? "" : a.conv, a.session || a.conv ? 0 : a.only]);
+  const inGroup = (r, gid) => r.group?.id === gid || !!r.group?.subs?.some((g) => g.id === gid);
+  // the sessions that went through the group lately, the one open first
+  // when the page has let go of it
+  function flowSessions(ask) {
+    const out = new Map(), now = flowKey(ask);
+    for (const r of [...routes.values()].sort((a, b) => b.id - a.id)) {
+      if (!inGroup(r, ask.gid)) continue;
+      const a = flowAsk(r, ask.gid), k = flowKey(a);
+      if (!out.has(k)) out.set(k, a);
+    }
+    if (!out.has(now)) return [{ ...ask, on: true }, ...out.values()].slice(0, 12);
+    return [...out].slice(0, 12).map(([k, a]) => k === now ? { ...ask, on: true } : a);
+  }
+  const flowBox = {
+    now, clock, took, dur, who, tried, whole, logoOf, outcome, failWord,
+    routes: () => routes.values(),
+    sessions: flowSessions,
+    tierWord: dynTierWord,
+    taskWord: (k) => t(TASKS[k] || k),
+    kindOf: (r) => tagKind(r) ? kindName(tagKind(r)) : "",
+    why: leadWhy,
+    count: (n) => n === 1 ? t("1 request") : t("{n} requests", { n }),
+    metrics: (r, how) => requestMetrics(r, how).filter((m) => ["duration", "tokens", "cache-hit", "cost"].includes(m[0])).map((m) => metricElement(m)),
+    cost: (rs) => {
+      const p = rs.filter((r) => r.priced);
+      return p.length ? fmtCost({ cost: p.reduce((n, r) => n + (r.cost || 0), 0), unpriced: 0 }, "") + (rs.some((r) => r.unpriced) ? "+" : "") : "";
+    },
+    goTo: (r) => window.openRoute(r.id, r.time),
+  };
+  let flowRead = null;
+  function openFlow(r, gid) {
+    const ask = flowAsk(r, gid);
+    if (window.routeFlow) return window.routeFlow.open(flowBox, ask);
+    flowRead ||= import(new URL("plugins/routing/flow.js", document.baseURI).href).catch((e) => { flowRead = null; throw e; });
+    flowRead.then(() => window.routeFlow.open(flowBox, ask), statusErr);
+  }
+  // a group's own: its newest request's, the one on the stage first
+  function openGroupFlow(gid) {
+    const of = (rs) => rs.filter((r) => inGroup(r, gid)).sort((a, b) => b.id - a.id)[0];
+    const r = of(staged()) || of([...routes.values()]);
+    if (r) openFlow(r, gid);
   }
 
   // names.js's routeOf looks among this window's routes first
@@ -6384,7 +6458,7 @@ function routingPage(part) {
     // magpie's own 429 at the cap the user set: which window, its use and
     // the cap, first, as a cut row keeps them (zwm_vincent on X)
     const held = !last && capHeldSaid(r.capHeld);
-    return [last ? endWord(r, last) : `${r.status || ""} ${held ? held.short : r.error || ""}`.trim(), "bad"];
+    return [last ? endWord(r, last) : `${r.status || ""} ${held ? held.short : t(r.error || "")}`.trim(), "bad"];
   }
 
   // a request that ended with no answer: it failed, or its agent canceled
@@ -9057,6 +9131,7 @@ function routingPage(part) {
         // with more than 60 under way, the oldest are sent again each time
         // and let go of again here at once: neither new nor moved
         fresh = fresh.filter((id) => routes.has(id));
+        window.routeFlow?.merge(d.routes);
         if (moved.some((id) => routes.has(id))) numbers = false;
         if (routes.size !== had) numbers = false; // one gone: the list is another
         // one opened from another page before this trace was read stands
@@ -11223,7 +11298,8 @@ function routingPage(part) {
     const plans = gHead.querySelector(".rt-gplans");
     if (plans) plans.hidden = !rows.some((r) => r.querySelector?.(".rt-gquota"));
     gList.classList.toggle("rt-noplans", gPlansHid);
-    const was = filterOnly ? null : slotsOf();
+    // out of sight nothing morphs (morphSlots), so nothing is measured for it
+    const was = filterOnly || !gShown() ? null : slotsOf();
     replaceKeeping(gList, rows);
     logoCell(all);
     gStuck();
@@ -18367,7 +18443,7 @@ function routingPage(part) {
     if (!r.done) to.append(partsEl("span", "pr-where", w ? seatBits(t("{who} is answering…", { who: place }), w) : [waitWord(r)]));
     else if (noAnswer(how)) {
       const last = r.tries[r.tries.length - 1];
-      to.append(el("span", "pr-where", last ? endWord(r, last) : `${r.status || ""} ${r.error || ""}`.trim()));
+      to.append(el("span", "pr-where", last ? endWord(r, last) : `${r.status || ""} ${t(r.error || "")}`.trim()));
     } else {
       to.append(partsEl("span", "pr-where", seatBits(place, w)));
       const model = tr?.model || w?.model;
