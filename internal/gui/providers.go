@@ -683,6 +683,11 @@ type providerJSON struct {
 	// how many requests each key or account sends the vendor in any
 	// minute, 0 for no limit (coeo91 on Discord)
 	MaxRPM int `json:"maxRPM,omitempty"`
+	// how many requests each key or account sends the vendor in any
+	// stretch of so many minutes, both 0 for no limit
+	// (provider.Provider.WindowRequests)
+	WindowRequests int `json:"windowRequests,omitempty"`
+	WindowMinutes  int `json:"windowMinutes,omitempty"`
 	// how many conversations each key or account serves at once, 0 for
 	// no limit (provider.Provider.MaxSessions)
 	MaxSessions int `json:"maxSessions,omitempty"`
@@ -933,7 +938,7 @@ type accountJSON struct {
 	// (provider.UsageWithheld), so each row says why, not "No allowance
 	// reported" (KorwinTeo on X)
 	NoUsage bool `json:"noUsage,omitempty"`
-	// agy-cli's: the account agy and the Antigravity app are really
+	// agy-cli's or agy-tui's: the account agy and the Antigravity app are really
 	// signed in to, which its row is marked by (provider.MarkAgyOn, #1762)
 	provider.AgySignIn
 }
@@ -1591,7 +1596,7 @@ func providerInfoIn(p provider.Provider, ls provider.Listing, agents []agentUse,
 		Fallback: p.Fallback, Routing: p.Routing, Sink: p.Sink, UseFirst: p.UseFirst, NoStandIn: p.NoStandIn, Affinity: p.Affinity, KeepLogin: p.KeepLogin, KeepLoginAs: p.KeepLoginAs, SwitchOnly: p.SwitchOnly, Isolated: p.Isolated, RestartApp: p.RestartApp, AutoSwitch: p.AutoSwitchOn(), SwitchNext: p.SwitchNext, PiAutoSwitch: p.PiAutoSwitch, PiPool: p.PiPool, CodexContinue: p.CodexContinue, Self: p.SelfAnswered(), KeepSelf: p.KeepSelf, ThisDevice: p.OnThisDevice(), CapStop: p.CapStop, CapCareful: p.CapCareful, Unlisted: p.Unlisted, HideGrouped: p.HideGrouped, NoModels: p.ServesNone(), PicksAway: p.PicksAway(), BestInFamily: p.BestInFamily && !p.Picking() && !p.NoModels, FreeOnly: p.FreeOnly && !p.Picking() && !p.NoModels, Off: p.Off, OffUntil: p.OffUntilAt(), Contexts: p.Contexts,
 		MaxConcurrency: p.MaxConcurrency, PluginConcurrency: p.PluginConcurrency(), MaxAccounts: p.MaxAccounts, PluginAccounts: p.PluginAtOnce(), PriceRate: p.PriceRate, KeyPriceRates: p.KeyPriceRates, TopUpRate: p.TopUpRate, RateReadHours: p.RateReadHours, KeyGroupRates: keyGroupRatesOf(p), KeyRateFactors: p.KeyRateFactors, EndpointPriceRates: p.EndpointPriceRates, RateEndpoints: rateEndpointsOf(p), AgentAccounts: p.AgentAccounts,
 		RateWindows: p.RateWindows, RateNow: rateNowOf(p, time.Now()),
-		AccountConcurrency: p.AccountConcurrency, AccountWeights: p.AccountWeightsShown(), QueueLimit: p.QueueLimit, QueueWait: p.QueueWait, NoQueue: p.NoQueue, FirstToken: p.FirstToken, MaxRPM: p.MaxRPM, MaxSessions: p.MaxSessions, MaxImages: p.MaxImages, ImageSide: p.ImageSide,
+		AccountConcurrency: p.AccountConcurrency, AccountWeights: p.AccountWeightsShown(), QueueLimit: p.QueueLimit, QueueWait: p.QueueWait, NoQueue: p.NoQueue, FirstToken: p.FirstToken, MaxRPM: p.MaxRPM, WindowRequests: p.WindowRequests, WindowMinutes: p.WindowMinutes, MaxSessions: p.MaxSessions, MaxImages: p.MaxImages, ImageSide: p.ImageSide,
 		Outputs: provider.OutputsOf(p.ID), Compacts: provider.CompactsOf(p.ID),
 	}
 	if p.ShownAs != "" {
@@ -1608,7 +1613,7 @@ func providerInfoIn(p provider.Provider, ls provider.Listing, agents []agentUse,
 	if p.KeptToAgent() {
 		out.KeptTo = p.KeptAgentName()
 	}
-	if p.AutoSwitch && p.ID == "agy-cli" {
+	if p.AutoSwitch && (p.ID == provider.AgyCLIID || p.ID == provider.AgyTUIID) {
 		out.AgyWait = provider.AgyWaiting()
 	}
 	out.AgentChoices, out.OnlyAgents = agentChoicesOf(p), p.OnlyAgents
@@ -1841,7 +1846,10 @@ func providerInfoIn(p provider.Provider, ls provider.Listing, agents []agentUse,
 			asked := provider.UsageReadWhenAsked(p.ID) && (pp.ID == provider.AgyCLIID || pp.Usage)
 			out.Account.NoUsage = provider.UsageWithheld(pp.ID) && !asked
 			out.Account.Logins = provider.Logins(p.ID)
-			if pp.ID == provider.AgyCLIID {
+			// agy's sign-in is marked on the rows of the plugin that
+			// switches it: agy-tui's while its Only switch agy's sign-in is
+			// on, or else agy-cli's
+			if s := provider.AgySwitcher(); pp.ID == s || s == "" && pp.ID == provider.AgyCLIID {
 				out.Account.AgySignIn = markAgyOn(out.Account.Logins)
 			}
 			if out.Icon == "" || out.Icon == "generic" {
@@ -3046,6 +3054,11 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 			// vendor in any minute: a number, 0 or null for no limit; a
 			// save that leaves it out keeps it
 			MaxRPM json.RawMessage `json:"maxRPM"`
+			// WindowRequests and WindowMinutes are how many it sends in
+			// any stretch of so many minutes: two numbers, both 0 or null
+			// for no limit; a save that leaves one out keeps it
+			WindowRequests json.RawMessage `json:"windowRequests"`
+			WindowMinutes  json.RawMessage `json:"windowMinutes"`
 			// MaxSessions is how many conversations each key or account
 			// serves at once: a number, 0 or null for no limit; a save
 			// that leaves it out keeps it
@@ -3536,6 +3549,23 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				return
 			}
 			in.MaxRPM = rpm
+			window, keepWindow, err := queueOf(req.WindowRequests, "requests in a window")
+			if err != nil {
+				fail(rw, err)
+				return
+			}
+			minutes, keepMinutes, err := queueOf(req.WindowMinutes, "window's minutes")
+			if err != nil {
+				fail(rw, err)
+				return
+			}
+			in.WindowRequests, in.WindowMinutes = window, minutes
+			if req.New { // one saved before is checked with what it keeps
+				if err := provider.CheckWindow(window, minutes); err != nil {
+					fail(rw, err)
+					return
+				}
+			}
 			sessions, keepSessions, err := queueOf(req.MaxSessions, "conversations at once")
 			if err != nil {
 				fail(rw, err)
@@ -3880,6 +3910,18 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				}
 				if keepRPM && old != nil {
 					in.MaxRPM = old.MaxRPM
+				}
+				if keepWindow && old != nil {
+					in.WindowRequests = old.WindowRequests
+				}
+				if keepMinutes && old != nil {
+					in.WindowMinutes = old.WindowMinutes
+				}
+				// checked once the one left out is the provider's: neither
+				// says a limit without the other
+				if err := provider.CheckWindow(in.WindowRequests, in.WindowMinutes); err != nil {
+					fail(rw, err)
+					return
 				}
 				if keepSessions && old != nil {
 					in.MaxSessions = old.MaxSessions

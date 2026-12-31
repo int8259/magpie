@@ -3211,6 +3211,20 @@ it, bound how many requests wait for each key or account and for how long. A
 request that finds the queue full, or has waited that long, goes to the next
 one too; with none left its agent gets a 429.
 
+**When an account has sent enough requests.** *Requests per minute* and
+*Requests in a window*, in the same fold, count what each key or account
+sends the vendor, retries included. Past the first a request waits for room,
+up to 2 minutes. The second is for minutes to days: with `100` in `5 hours`
+each account sends 100 requests in any 5 hours (up to 10000 in 7 days), and
+the next account, key or member of the routing group takes the one after at
+once, also in a group that waits for a full member. The account has its
+place in the order back once a quarter of its requests are more than 5 hours
+old. With none left the agent gets a 429 that says when to try again.
+Nothing rests for it, and the count lasts over a restart. From the terminal
+it is `magpie provider window <id> 100 5h` (`off` clears it), in the
+management API's `save` `windowRequests` and `windowMinutes`, both or
+neither.
+
 **How often, and at which errors.** Settings › Models › Advanced
 has *Retries*: how many times a failed request is asked again before its
 agent is told (Default is magpie's own, two for a busy moment, three for a
@@ -3359,6 +3373,15 @@ switch` refuses as before, naming what is running, and changes nothing.
 agy started with a Gemini API key or Vertex AI in its environment isn't
 switched. The warm-up sends nothing on these accounts.
 
+Antigravity (agy TUI)'s accounts have the same tick (or `magpie accounts
+switch-only agy-tui on`), and everything here holds for them but one
+thing: each has a home of its own, so magpie goes on serving requests on
+them. A switch copies the account's sign-in to where agy keeps its own.
+It refuses when agy is signed in to an account that isn't in the plugin's
+list, since the switch would lose that sign-in: add the account there
+first. agy has one sign-in, so one of the two plugins switches it:
+ticking it for one unticks it for the other.
+
 These calls go straight to Google, not through magpie, so they are under
 Usage › Requests › Not through magpie, read from agy's and the app's own
 session files with their models and tokens. magpie notes each switch it
@@ -3370,7 +3393,7 @@ Code profile (each on a sign-in of its own) still says Local session.
 
 Switching is by hand unless you turn on *Switch agy's account
 automatically*, shown under the tick once it is on (or `magpie accounts
-auto-switch agy-cli on`). Then, when the account agy is on has used its
+auto-switch agy-cli on`, or `agy-tui`). Then, when the account agy is on has used its
 allowance, the whole account or one of its pools of models (Gemini,
 Claude & GPT), magpie signs agy in to the next account that is on and
 has room there, once agy and the app have quit; till then it waits and
@@ -4353,9 +4376,10 @@ by one, oldest first, `[]` when idle: `id`, `agent`, `model` and
 `provider` (once routed), `session` when the agent sends one, `started`
 and `ms` since, and `phase` only where the gateway knows it: `slot`
 waiting in a key's or account's queue, `rpm` waiting for room in the
-minute, `upstream` out at the vendor (sent, or its reply streaming). No
-prompt, reply or key is in it. The read asks no vendor and isn't counted
-itself, so it can be polled every second. It answers as
+minute or in its window of requests, `upstream` out at the vendor (sent, or
+its reply streaming). No prompt, reply or key is in it. The read asks no
+vendor and isn't counted itself, so it can be polled every second. It
+answers as
 `/v1/magpie/quotas` does: this machine, another only with a gateway key,
 and never a held key.
 
