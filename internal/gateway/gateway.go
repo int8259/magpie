@@ -3103,8 +3103,9 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get(provider.DecidersHeader) != "" {
 		// the decision models its own pickers offer: of a provider with
 		// picks (OpenRouter's twenty-odd), the picked ones, so another
-		// magpie lists what its Gateway page shows (GokoShiki on Discord)
-		deciders := keyAllowed(r, provider.OfferedDeciders(nil))
+		// magpie lists what its Gateway page shows (GokoShiki on Discord),
+		// less those of a provider kept for routing groups alone
+		deciders := keyAllowed(r, provider.ListedDeciders())
 		for i := range deciders {
 			deciders[i].Name = cmp.Or(deciders[i].Name, deciders[i].Model)
 		}
@@ -16783,8 +16784,9 @@ func toldFail(o *Try) string {
 // s.forward / s.forwardTranslated. A plugin host out of slots
 // (plugin.ErrTooManyCalls, #10946), without its Bun yet
 // (plugin.BunNotReadyError, #11615), holding back a plugin with a hole
-// (plugin.UnsafeError) or without the provider's plugin
-// (plugin.NotLoadedError, #11746) returns 503 Service Unavailable saying so
+// (plugin.UnsafeError), without the provider's plugin
+// (plugin.NotLoadedError, #11746) or ended because a plugin held it
+// (plugin.ErrHostStuck) returns 503 Service Unavailable saying so
 // instead of 502 Bad Gateway blaming the provider.
 func writeForwardError(w http.ResponseWriter, proto provider.Protocol, p provider.Provider, err error) (int, string) {
 	if pluginHostErr(err) {

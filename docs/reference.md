@@ -1804,6 +1804,10 @@ magpie plugin logout google-plugin
 magpie plugin off opencode-gemini-auth  # on brings it back; rm removes it; update updates them all
 ```
 
+A plugin removed leaves its options behind, any keys in them too, for when
+it is added again. `magpie plugin rm --all` deletes them with it, as the
+tick box in the app's Remove does.
+
 `magpie plugin add` reads a new plugin's own files before it is installed,
 as the app does. When the plugin check warns of them, it prints what it
 found and asks before any code of the plugin runs; where there is no
@@ -5207,7 +5211,9 @@ On Linux `host.docker.internal` is there only for a container given
 For the browser UI run the image with `magpie web --addr 0.0.0.0:3430 --no-open`
 in place of the default `serve`, and open the link
 `docker exec magpie magpie web link` prints. Set `MAGPIE_WEB_KEY` to keep one
-key across restarts, and a browser stays signed in for 400 days;
+key across restarts, and a browser stays signed in for 400 days (agents and
+tools magpie starts aren't handed it, nor `MAGPIE_UPDATE_HOOK`, its token and
+`MAGPIE_OTEL_HEADERS`);
 `docker logs magpie` then has the page's addresses without the key. Without it
 the link with this run's key is in that log alone, and a browser stays signed
 in, closed and opened again too, until magpie starts again with a new key. Set
