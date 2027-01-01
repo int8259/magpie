@@ -603,10 +603,13 @@ func basicSignIn(v string) bool {
 		!bytes.ContainsFunc(text, func(r rune) bool { return r < ' ' || r > '~' })
 }
 
-// vendorSpans are the keys and the chat addresses in s.
+// headless are the rules of the keys with no head.
+var headless = slices.Concat(hookRules, keyFormRules)
+
+// vendorSpans are the keys, the chat addresses and the proxies' links in s.
 func vendorSpans(s string) []span {
-	found := vendorKeySpans(s)
-	for _, r := range hookRules {
+	found := slices.Concat(vendorKeySpans(s), keyFormSpans(s), proxyLinkSpans(s), nodeIDSpans(s))
+	for _, r := range headless {
 		if !containsAny(s, r.markers) {
 			continue
 		}
@@ -642,7 +645,7 @@ func ScrubKeys(s string) string {
 		if h := vendorHead(v); h != "" {
 			out.WriteString(h)
 		} else {
-			out.WriteString(v[:4])
+			out.WriteString(v[:min(4, len(v)/4)])
 		}
 		out.WriteString("…")
 		at = f.end

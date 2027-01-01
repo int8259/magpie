@@ -1748,6 +1748,17 @@ cause:
     search that found nothing. bd9b04d9b8 fixed it five minutes later
     while the review's copy ran the whole provider package. A fourth
     day, so the rule is in the code standards' red-issue row now.
+  - 01-01: the claim was there and wasn't read before the push.
+    #12138 was filed at 16:37. The review said "Taking it" on it at
+    17:00, and another session committed e376f519c2 at 17:03, with
+    no word on the issue, and its push closed it at 17:10. The
+    review's copy went on to run the whole plugin package on mica and
+    the test on Linux; its fetch before the push caught the overlap,
+    and the copy was dropped. Read the issue's last comment again
+    before the push, not only before the first edit. Where the two
+    fixes differ, try main's against your own reproduction before
+    dropping yours: here the review's injected pause was 5 of 5 ok on
+    main's test, so nothing more was needed.
 - 10-12/10-13: #1794 got four "seen again" comments before anyone took
   it (fixed in 6ae6b3402), and #1543 was seen three times with no owner
   (097479dab). A comment that a red came back is not work on it: take it
@@ -1817,6 +1828,24 @@ cause:
     since 10-28; it is broken by a scan that never looks. On 12-04, 108
     open issues had a patch or a fix branch in a comment. The tick that
     checks main's reds searches their issues for one first.
+  - 01-01: a sixth time, and the longest. joei4cm found #8152's cause
+    on 11-29 (codex-auto-reset in German: the switch sits at the
+    view's foot, and the scroll that brings it there is put back by
+    the page or made by the click itself) and left a patch on a fork.
+    It sat 33 days with no reply while L0NE-6 reproduced the red and
+    codex-credits went red the same way. 0d0d281a7f fixed both
+    files' flips with reader.cjs's reach. CI never runs the GUI
+    suite, so no CI red pressed on it. The patch scan covers reds
+    that CI doesn't run too.
+  - 01-01: a seventh time, the same day. #11581 and #11622 (both
+    12-26) named one cause: a look at what a stopped git started
+    answered nothing at all past its 10 s on a busy Mac, so git lived
+    on with its half clone. szoxidy left a fix branch on 12-27
+    (fc7a0481d); the issues had no other comment for five days, and a
+    third test, TestStoppedInstallTakesItsGitWithIt, went red the same
+    way in a whole internal/plugin run. f364d639f6 fixed all three,
+    with a test red on the old answer. A red that only a whole-package
+    run on a busy machine shows is still the patch scan's to find.
   - One test's subtests were filed three times: #2169, #2711 and #2737
     are all TestTranslatedStreamKeepsClientAlive. Search the test's name
     before filing, and file per test.
@@ -2599,6 +2628,16 @@ each one.
   without the skip (library's instr_pack, mcp_check and tool_skills,
   gui's providers_detect_draft); none of them calls the look's callers
   (provider.Accounts, renewLogins) directly.
+  On 01-01 c36aa8f11c made the end-of-test pictures in two GUI files
+  (claude-subagent-tag, tray-logos) skip a page a subtest had closed:
+  a closed page throws, browser.close() is skipped and node runs on
+  until its bar whenever ARTIFACT_DIR is set. #11532 (12-26) had named
+  those two among thirteen files with the loop, and #11658 (12-27) two
+  more; a grep found 49 such loops in 48 files. It cited neither
+  issue, and the other 47 loops waited for 30a1bcc24c. CI never sets
+  ARTIFACT_DIR, so nothing showed the 46 files left. When a fix is a
+  line repeated across files, grep for the line and search the issues
+  for it before committing, then fix every copy or name what is left.
 - **A change re-derives everything built on what it changes** (10-05,
   10-06, 10-07). On 10-07: click-scroll red since 5d871723, four GUI tests
   left red by page-only test runs, and ee2588c2's test race (3e38bd76).
