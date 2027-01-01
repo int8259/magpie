@@ -5723,7 +5723,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			letNoted()
 		}
 	}()
+	// A window may stop the very next try of the same candidate.
+	// Keep its failure for that try alone, out of the fallback order.
+	var retryFailure *Try
 	for i := 0; i < len(cands); i++ {
+		beforeRetry := retryFailure
+		retryFailure = nil
 		if failedRow != nil {
 			failedRow()
 			failedRow = nil
@@ -7191,9 +7196,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				// name. One asked before that failed is back sooner than
 				// a window: the agent is told that failure
 				call.Error, after = usedUp.said()
-				if other != nil {
-					call.Status, call.Error, call.Usage.ErrType = other.Status, other.Error, other.errType
-					s.trace.update(tr, func(t *Route) { t.Fail = toldFail(other) })
+				if told := cmp.Or(other, beforeRetry); told != nil {
+					call.Status, call.Error, call.Usage.ErrType = told.Status, told.Error, told.errType
+					s.trace.update(tr, func(t *Route) { t.Fail = toldFail(told) })
 					after = ""
 				}
 			}
@@ -8340,6 +8345,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			busyNow = slices.DeleteFunc(busyNow, func(b busyTry) bool { return b.c.p.ID == c.p.ID && b.c.model == c.model })
 			last = i == len(cands)-1
 		}
+		retryHere := func(wait time.Duration) bool {
+			if !pauseUntilReaddressed(r.Context(), wait, readdressedOf(c.alone())) {
+				return false
+			}
+			if n, _ := c.p.WindowLimit(); n > 0 && other == nil && call.To != "" && call.Status >= 500 && call.Status < 600 {
+				retryFailure = &Try{Status: call.Status, Error: call.Error, errType: call.Usage.ErrType}
+			}
+			return true
+		}
 		if wait, ok := passingFor(&c, hw.code(), hw.header, hw.errBody(), planAgain); ok && !protected && !last && !hw.passing && !hw.turnedAway && hw.failed() && qwenPlanBusy(c.p, hw.code(), hw.errBody()) && !kept.tooQuiet(wait) && !kept.outlives(wait) {
 			// the Qwen Token Plan turned the request away for its
 			// concurrency, its quota far from used (pelikanade on X): the
@@ -8350,7 +8364,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
 			skipped = append(skipped, c.label()+": "+call.Error)
 			planAgain++
-			if pauseUntilReaddressed(r.Context(), wait, readdressedOf(c.alone())) {
+			if retryHere(wait) {
 				i--
 				continue
 			}
@@ -8376,7 +8390,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
 			skipped = append(skipped, c.label()+": "+call.Error)
 			again++
-			if pauseUntilReaddressed(r.Context(), wait, readdressedOf(c.alone())) {
+			if retryHere(wait) {
 				i--
 				continue
 			}
@@ -8762,7 +8776,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
 			skipped = append(skipped, c.label()+": "+call.Error)
 			again++
-			if pauseUntilReaddressed(r.Context(), wait, readdressedOf(c.alone())) {
+			if retryHere(wait) {
 				i--
 				continue
 			}

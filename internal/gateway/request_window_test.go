@@ -337,6 +337,39 @@ func TestWindowBehindAFailureTellsTheFailure(t *testing.T) {
 	}
 }
 
+func TestWindowBlocksRetryAfterVendorFailure(t *testing.T) {
+	for _, tc := range []struct {
+		status, limit int
+		stream        bool
+	}{
+		{500, 1, false},
+		{503, 1, false},
+		{503, 1, true},
+		{503, 2, false},
+	} {
+		t.Run(fmt.Sprintf("%d/limit%d/stream%t", tc.status, tc.limit, tc.stream), func(t *testing.T) {
+			g := newWindowRig(t, tc.limit, nil, "k1")
+			g.v.mu.Lock()
+			g.v.fail["k1"] = tc.status
+			g.v.mu.Unlock()
+			body := fmt.Sprintf(`{"model":"rw/m","stream":%t,"messages":[{"role":"user","content":"one"}]}`, tc.stream)
+			r := g.clk.atOnce(t, "first", askRPM(context.Background(), g.gw, rlPath, body))
+			if r.err != nil || r.code != tc.status || r.header.Get("Retry-After") != "" || !strings.Contains(r.body, "no such luck") {
+				t.Errorf("retry blocked: %d %v %s %v, want vendor failure %d", r.code, r.header, r.body, r.err, tc.status)
+			}
+			if got := g.v.asked(); len(got) != tc.limit {
+				t.Errorf("asked %v, want %d calls", got, tc.limit)
+			}
+			if r := g.says("rw/m", "two"); r.code != 429 || r.header.Get("Retry-After") == "" || strings.Contains(r.body, "no such luck") {
+				t.Errorf("fresh request: %d %v %s, want window 429", r.code, r.header, r.body)
+			}
+			if got := g.v.asked(); len(got) != 0 {
+				t.Errorf("asked %v past the window", got)
+			}
+		})
+	}
+}
+
 // What isn't a chat is held to the window as it is to MaxRPM: a count is
 // asked of the next key, then estimated; an embedding goes to the next
 // key, then answers 429; and so does a call on the vendor's own API.
