@@ -496,6 +496,24 @@ every user.**
 is in the code standards since 10-18. See
 [Moved to the code standards](#moved-to-the-code-standards).
 
+**A save that merges field by field takes a choice's fields together.**
+- 2e5b69ef5a (01-01) made settings.Save keep what another window saved
+  since the copy's Load: it takes only the fields the copy changed, and
+  the fields listed in `together` whole. DesktopIsolatedClaude and
+  DesktopIsolatedClaudeChosen weren't listed. A copy loaded before
+  magpie turned the Claude Magpie folder on, saved with the user's
+  off, changed only Chosen (off was what it had loaded), so the save
+  kept the folder on and marked it as the user's choice. aff636116c
+  (v0.1.8180) lists the pair, and its test is red on the old list.
+- The same choice had a gap from before the merge: magpie's own on
+  read Chosen, then loaded and saved without reading it again.
+  c2cc8dff28 (v0.1.8181) checks it under settings.Edit's lock.
+- When saves become merges, grep the struct for a value and the mark
+  read with it (`*Chosen`, `*Settled`, `*Shown`) and test each with
+  the other side changing one of them. A group left out on purpose
+  says why beside the list; #12117 holds the cases still open.
+- Seen 1× (2027-01-01).
+
 **Nothing lands in an agent's config, or in its permissions, without
 the user asking for it.**
 - e4b7c9bfb (11-24) gave magpie-artifacts to every agent on the first
@@ -1041,20 +1059,28 @@ older build ran.**
 - Seen 1× (2026-10-08).
 
 **A test that skips is not a test that passed: a package run on a host
-under the project's toolchain minimum says what it skipped.**
+whose tools on PATH are under the project's minimum says what it
+skipped.**
 - e6c3a625ea (12-23) raised testenv.MinBun to 1.5.0, and testenv.Bun
-  skips a test on an older bun. mote and mica still have Bun 1.4.2 and
-  HQ 1.4.5, so since then every package run on them has skipped the 164
-  places a test runs plugins (60 in gateway, 65 in provider, 14 in gui,
-  13 in plugin, 11 in cli) and printed `ok`. Only CI, with setup-bun
-  1.5.0, ran them. 6eb338646c's "mote, whole packages … gateway green"
-  ran none of them, its TestAgyTUIWindowCapHoldsItsPool red (#12113)
-  can't be tried on any of the three, and this review's own 2120s mica
-  gateway run for 0258995370 skipped them too.
+  skips a test when the first bun on PATH is older. On mote and mica
+  that bun is 1.4.2 (~/.bun/bin) and on HQ 1.4.5, while 1.5.0 has sat in
+  ~/sdk/bun-1.5.0 on mote and mica since 12-22. A run that doesn't put
+  it first skips the 164 places a test runs plugins (60 in gateway, 65
+  in provider, 14 in gui, 13 in plugin, 11 in cli) and prints `ok`.
+  6eb338646c's "mote, whole packages … gateway green" ran none of them,
+  and this review's own 2120s mica gateway run for 0258995370 skipped
+  them too. With 1.5.0 first on PATH, #12113's red is there on mote at
+  once.
+- This review's first version of this lesson said mote and mica had no
+  Bun 1.5.0, from `bun --version` alone, and asked the owner to download
+  it. Look for what a host has before saying it lacks it.
+- Done right: 98648377f4 (01-01) ran internal/provider whole on mote
+  with Bun 1.5.0, 3,698 passed and 9 skipped, and said why each of the
+  9 skipped.
 - Run with `-v` (or `-json`) and count `--- SKIP` among the tests the
   change reaches: a skip of one is a test not run, and said as one.
-  Before a host's run is evidence, check its toolchain against the
-  project's minimums (testenv.MinBun, go.mod's go line).
+  Before a host's run is evidence, check the tools it resolves against
+  the project's minimums (testenv.MinBun, go.mod's go line).
 - Seen 1× (2027-01-01).
 
 ## Concurrency and tests
@@ -1140,6 +1166,21 @@ only in a shuffled whole-package run is found by that run's seed.**
   seeds. A diagnostic before a fix: the stamp printed unchanged showed
   nothing was rebuilt, which ruled out the first guess.
 - Seen 1× (2026-12-09).
+
+**An allocation count starts once the process's own background work is
+over.**
+- testing.AllocsPerRun reads runtime.MemStats, which counts every
+  goroutine. On macOS testenv.Main runs the ten stand-ins once each in
+  the background, so jsonread's TestStringAllocatesOnce, a fast
+  package's test, counted their allocations now and then: "2
+  allocations for a string, want 1", the only red of a full run on
+  mica and 1 of 3 runs alone (#12121). 46ae1696f4 added
+  testenv.AllocsPerRun, which waits for the warm-ups first. The other
+  224 calls in 24 packages under testenv still count them (#12122).
+- An allocation bound in a package whose TestMain or init starts work
+  waits for that work, and runs -count=40 on the system that starts
+  the most of it. Slow that work down on purpose to see the count hold.
+- Seen 1× (2027-01-01).
 
 **A wait for work a test leaves running reaches every package that
 starts that work.**

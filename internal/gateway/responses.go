@@ -77,15 +77,27 @@ type rText struct {
 	Text string `json:"text"`
 }
 
+// nestedName is the function a tool_choice names in Chat's shape, which a
+// client declaring its tools so uses there too (#12015).
+type nestedName struct {
+	Name string `json:"name"`
+}
+
 type rTool struct {
 	Type        string          `json:"type"`
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
 	Parameters  json.RawMessage `json:"parameters,omitempty"`
 	Strict      *bool           `json:"strict,omitempty"`
-	Tools       []rTool         `json:"tools,omitempty"` // a namespace's
-	Execution   string          `json:"execution,omitempty"`
-	Format      *rFormat        `json:"format,omitempty"` // a custom tool's
+	Function    *struct {
+		Name        string          `json:"name"`
+		Description string          `json:"description"`
+		Parameters  json.RawMessage `json:"parameters"`
+		Strict      *bool           `json:"strict"`
+	} `json:"function,omitempty"`
+	Tools     []rTool  `json:"tools,omitempty"` // a namespace's
+	Execution string   `json:"execution,omitempty"`
+	Format    *rFormat `json:"format,omitempty"` // a custom tool's
 	// ExternalWebAccess is a web_search tool's mode: false is Codex's
 	// "cached", true its "live"
 	ExternalWebAccess json.RawMessage `json:"external_web_access,omitempty"`
@@ -629,6 +641,11 @@ func readResponsesFor(body []byte, facts, keepInstructions bool) (*Request, erro
 		searched := i >= sent
 		switch t.Type {
 		case "function":
+			// Some Responses clients reuse Chat's nested declaration (#12015).
+			// A named Responses declaration still wins when both are present.
+			if f := t.Function; !searched && t.Name == "" && f != nil && f.Name != "" {
+				t.Name, t.Description, t.Parameters, t.Strict = f.Name, f.Description, f.Parameters, f.Strict
+			}
 			offer(i, Tool{Name: t.Name, Description: t.Description, Schema: unsealed(t.Parameters), Strict: t.Strict != nil && *t.Strict, Deferred: searched}, nsTool{})
 		case "custom":
 			offer(i, Tool{Name: t.Name, Description: customDescription(t), Schema: customSchema, Deferred: searched}, nsTool{Name: t.Name, Custom: true})
@@ -655,13 +672,15 @@ func readResponsesFor(body []byte, facts, keepInstructions bool) (*Request, erro
 		r.ToolChoice = tc
 	} else {
 		var o struct {
-			Type  string `json:"type"`
-			Name  string `json:"name"`
-			Mode  string `json:"mode"`
-			Tools []struct {
-				Type      string `json:"type"`
-				Name      string `json:"name"`
-				Namespace string `json:"namespace"`
+			Type     string     `json:"type"`
+			Name     string     `json:"name"`
+			Function nestedName `json:"function"`
+			Mode     string     `json:"mode"`
+			Tools    []struct {
+				Type      string     `json:"type"`
+				Name      string     `json:"name"`
+				Function  nestedName `json:"function"`
+				Namespace string     `json:"namespace"`
 			} `json:"tools"`
 		}
 		if decodeJSON(q.ToolChoice, &o) == nil {
@@ -674,6 +693,9 @@ func readResponsesFor(body []byte, facts, keepInstructions bool) (*Request, erro
 				allowed := make(map[string]bool, len(o.Tools))
 				webSearch := false
 				for _, tool := range o.Tools {
+					if tool.Type == "function" && tool.Name == "" {
+						tool.Name = tool.Function.Name
+					}
 					switch {
 					case (tool.Type == "function" || tool.Type == "custom") && tool.Name != "":
 						if tool.Namespace != "" {
@@ -699,6 +721,9 @@ func readResponsesFor(body []byte, facts, keepInstructions bool) (*Request, erro
 					}
 				}
 			case "function":
+				if o.Name == "" {
+					o.Name = o.Function.Name
+				}
 				if o.Name != "" {
 					r.ToolChoice = "name:" + o.Name
 				}
