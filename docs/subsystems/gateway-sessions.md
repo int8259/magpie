@@ -2140,7 +2140,12 @@ no summary, and its `callerKey` is forced on the ledger whatever it names
 `usageapi.HitRate`, the same `Totals.HitRate` the Usage page and the CLI's
 `cache hit` read: cache_read over input + cache_read + cache_write less
 cache_unknown, and nil, left out, when nothing is left
-(`TestUsageCacheHitRate`).
+(`TestUsageCacheHitRate`). cache_unknown holds the prompt of calls with no
+cache to count: the vendor tells none (Kiro), or the call is of a kind no
+vendor caches, which `usage.Uncached` knows by its operation (embeddings,
+rerank, decisions, draws and videos, audio) or by a deciding model's name
+(Jev, Clef). Rows are judged when they are read, so those recorded before
+are left out too (#12099, `TestHitRateLeavesUncachedKindsOut`).
 `TestUsageSummaryIsGatewayOnlyAndRequestsIncludeSessions` fixes the two
 scopes over the real gateway handlers and `lanGuard` (#8311, zane668).
 A page of the ledger, the heatmap and a key's own page take a turn before
@@ -2332,7 +2337,12 @@ the same way (`factsPast`,
 [`facts_past.go`](../../internal/gateway/facts_past.go)), from a place where
 the model had just spoken and the user or a tool speaks next. What can't be
 told apart there is read whole
-(`TestFactsReadOnAreTheWholeRequests`). `upParts`
+(`TestFactsReadOnAreTheWholeRequests`). A long conversation not known yet is
+read the same way, about 256 KB at a time (`factsStep`), each piece in the
+same buffer: read at once it took a second copy of the conversation
+(`TestFactsReadInPieces`, `TestFactsFirstReadCopiesNoConversation`). Sealed
+reasoning is looked at where it lies, not copied
+(`TestFactsReadSealedReasoningWhereItLies`). `upParts`
 scales those to the bytes that went on the wire into the row's `UpParts`. A
 row gets none when its
 bytes up aren't its body's: a Responses WebSocket delta, a body whose images
@@ -3375,6 +3385,14 @@ session of another Codex home (`~/.codex-work`, `CodexDirs`) is listed as
 while magpie runs with no `CODEX_HOME`, as a Claude Code session names its
 config folder ([`claude_folder.go`](../../internal/sessions/claude_folder.go),
 `TestCodexSessionResumedInItsHome`); `ResumeNow` keeps that prefix.
+With the Codex desktop app and no `codex` command, the line starts the
+app's own, `<the app's codex> resume --no-daemon <id>`
+([`codex_app.go`](../../internal/sessions/codex_app.go)): on Windows the
+newest `%LOCALAPPDATA%\OpenAI\Codex\bin\<hash>\codex.exe`, on macOS
+`codex-cli/bin/codex` in the app's bundle, on Linux `resources/codex` of its
+package (`codexAppCLI`, [`codex_app_cli.go`](../../internal/agent/codex_app_cli.go)).
+The app puts it nowhere a terminal looks, and without `--no-daemon` it stops
+at "no complete local package" (#11950). `TestCodexResumesWithTheAppsOwn`.
 
 The Sessions page draws only main sessions on top. A session's subagents are
 folded under its row ("2 subagents"); unfolded, each is a row of its task and

@@ -296,10 +296,13 @@ function loginUsageOf(agent) {
   const u = (loginUsage[agent] ||= {});
   if (!u.loading && !(Date.now() - (u.at || 0) < 60000)) {
     u.loading = (async () => {
+      // the note of an account at its cap, drawn with the readings
+      const note = import(new URL("capheld.js", document.baseURI).href).catch(() => {});
       // one dropped on the way (signed out, signed in anew) is asked no more
       for (let n = 0, more = true; more && n < 20 && loginUsage[agent] === u; n++) {
         more = false;
         try { u.data = await api("login/usage?agent=" + agent, undefined, (h) => more = h.get("X-Magpie-Reading")) || {}; } catch { u.data ||= {}; }
+        await note;
         if (more) { redrawAccounts(agent); await new Promise((r) => setTimeout(r, 1500)); }
       }
       u.at = Date.now(); u.loading = null;
@@ -3397,7 +3400,7 @@ function ledDetail(r) {
   // In leaves the cache out, as Anthropic counts it.
   if (r.usage_unknown) add("Tokens", t("The reply didn't say how many tokens it used"), "led-tokens");
   else if (r.in || r.out || r.cache_read || r.cache_write || !ledFailed_(r)) {
-    add("Tokens", t("{i} in · {o} out · {r} cache read · {w} cache creation", { i: ledNum(r.in || 0), o: ledNum(r.out || 0), r: ledNum(r.cache_read || 0), w: ledNum(r.cache_write || 0) }) + cacheTTLs(r, ledNum) + (r.cache_unknown ? " · " + t("The vendor doesn't count the cache") : ""), "led-tokens");
+    add("Tokens", t("{i} in · {o} out · {r} cache read · {w} cache creation", { i: ledNum(r.in || 0), o: ledNum(r.out || 0), r: ledNum(r.cache_read || 0), w: ledNum(r.cache_write || 0) }) + cacheTTLs(r, ledNum) + (r.cache_unknown ? " · " + t("No cache is counted for this request") : ""), "led-tokens");
   }
   if (r.priced) add("Cost", fmtCost({ cost: r.cost, unpriced: 0 }, r.provider));
   if (r.credits != null) add("Credits", ledCredits({ credits: r.credits, credited: 1 }).textContent);
@@ -5352,13 +5355,13 @@ function renderLedger() {
     } else td(fmtN(r.in || 0), "n", exactN(r.in));
     if (!unknownUse) td(fmtN(r.out || 0), "n", tipOf(exactN(r.out), r.reasoning ? t("{n} reasoning, inside output", { n: ledNum(r.reasoning) }) : ""));
     // a vendor that counts no cache wrote and read none we know of, not 0 (#3464)
-    if (r.cache_unknown || unknownUse) for (let i = 0; i < 2; i++) td("—", "n faint", unknownUse || t("The vendor doesn't count the cache"));
+    if (r.cache_unknown || unknownUse) for (let i = 0; i < 2; i++) td("—", "n faint", unknownUse || t("No cache is counted for this request"));
     else {
       td(fmtN(r.cache_write || 0), "n" + (r.cache_write ? "" : " faint"), tipOf(exactN(r.cache_write), cacheTTLs(r, ledNum).replace(/^ · /, "")));
       td(fmtN(r.cache_read || 0), "n" + (r.cache_read ? "" : " faint"), exactN(r.cache_read));
     }
     const hit = ledHitText(ledCacheHit(r));
-    td(hit || "—", "n cache-hit" + (hit ? "" : " faint"), r.cache_unknown ? t("The vendor doesn't count the cache") : tipOf(hit && ledHitTip(r), t("Cache hit rate") + ": " + t("The share of the prompt read from the cache")));
+    td(hit || "—", "n cache-hit" + (hit ? "" : " faint"), r.cache_unknown ? t("No cache is counted for this request") : tipOf(hit && ledHitTip(r), t("Cache hit rate") + ": " + t("The share of the prompt read from the cache")));
     // what the reply said it cost in its plan's credits (WorkBuddy's
     // usage.credit, #2512), on its own row as on the ranking's line
     // (jiabubu on Discord): in place of the dash a plan's model has for a

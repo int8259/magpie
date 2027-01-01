@@ -3447,19 +3447,40 @@ window can have one of its own, set from its meter: a five-hour window at
 50% and a weekly one at 40%, or no cap on one window. The account is held
 while any window is past its own. A window can also keep pace, set from
 the same meter (or `magpie provider account-cap <id> <account> --window
-<window> pace`): the account is held once it has used a larger share of
-the window than the share of its time gone by, the gray line on its bar,
-and goes on by itself once time is two points past what was used, so the
-window lasts until it resets. The first 5% of a window is always free to
-use, so the first requests of one that has just begun go through, on your
-only account too; and those two points mean it doesn't stop and start
-with every request after that. Nothing is held in the last 2% of the
-window's time, and a window whose length or reset isn't known can't keep
-pace. Where a row has no meter to turn it off on (its usage can't be
+<window> pace`): the account is held once it has used what the window's
+pace has freed so far, and goes on by itself once more is free, so the
+window lasts until it resets. A window longer than a day frees an even
+share of itself a day, about 14% of a 7-day one: the day's share can be
+used without a stop, what a day leaves stays free for the days after it,
+and once it is used up the account waits for the next day. Days are 24
+hours counted from when the window began, so each begins at the time of
+day the window resets, and on the last one everything left is free. A
+window of a day or less frees its share as its time goes by, the gray
+line on its bar: the account goes on once time is two points past what
+was used, so it doesn't stop and start with every request, and nothing is
+held in the last 2% of its time. The first 5% of any window is always
+free to use, so the first requests of one that has just begun go through,
+on your only account too. A window whose length or reset isn't known
+can't keep pace. Where a row has no meter to turn it off on (its usage can't be
 read, or a key's with Usage switched off), its usage cap's menu does. A cap and the pace can both be set on one
 window; whichever comes first holds. A magpie older than this one
 doesn't know the setting and drops it when it saves the provider, on
-every computer that syncs with it. A usage cap is still a stop on what
+every computer that syncs with it. The caps of an account, or of a key
+whose usage magpie reads, can stop chosen models only (Stops in the cap's
+and the meter's menu once a cap or the pace is set, or `magpie provider
+account-cap <id> <account> --models <a,b>`; `--models all` is every model
+again): a plan shared by a team can stop its dearest model at 80% of the
+week while the others go on. It is one list for all of the account's caps,
+its windows' own, amounts and pace too. A request for a model on it is
+moved or refused as at any cap; the others go on as if there were no cap,
+until the vendor's own limit. What isn't a cap holds every model still: a
+window used up, a rest, a spend cap or budget, extra usage kept off and a
+cap on Claude's Usage credits window. A model counts at any effort or
+context size. An account whose caps stop some models only isn't at its cap
+as a whole: the sign-in Codex, pi or Antigravity uses isn't switched away
+from it. The list is kept when the cap is lifted. A magpie older than this
+one stops every model at the cap, and drops the list when it saves the
+provider. A usage cap is still a stop on what
 magpie has read, not a guarantee: a turn already under way can take an
 account past it, so a 99% cap doesn't promise 1% is left.
 Claude is different: magpie never asks
@@ -3628,7 +3649,7 @@ It exposes:
 | `/v1/models`, `/v1beta/models` | the catalog            |
 | `/v1/codex/models`       | the catalog as Codex's `model_catalog_url` reads it ([Codex on another computer](#providers-and-the-gateway)) |
 | `/api/version`, `/api/tags`, `/api/show` | the catalog as an Ollama server lists it, for a client that takes a custom endpoint only as Ollama (below) |
-| `/mcp/magpie/hub` | MCP (Streamable HTTP): every MCP server in the Library, as one server, for any app, while *Library → MCP → MCP router* is on |
+| `/mcp/magpie/hub` | MCP (Streamable HTTP): every MCP server in the Library, as one server, for any app, while *Library → MCP → MCP router* is on. An app that takes MCP servers only as commands runs `magpie mcp hub` instead (command `magpie`, arguments `mcp`, `hub`): the same router over stdio |
 | `/mcp/magpie/hub/{agent}` | MCP (Streamable HTTP): the Library's MCP servers ticked for that agent, as one server, while *Library → MCP → MCP router* is on |
 | `/v1/magpie/native/{provider}/{path}` | a provider's own API, as it is (GET, POST, PUT, PATCH, DELETE; below) |
 
@@ -4225,9 +4246,12 @@ prints as `cache hit`. magpie records `input` as the prompt's tokens that
 were neither read from nor written to the cache, for every vendor, so the
 three together are the whole prompt; `cache_read / (input + cache_read)`
 would leave the tokens written to the cache out of it. `cache_unknown` is
-the prompt of calls whose vendor didn't say what it cached (Kiro), left out
-of both sides. `cache_hit_rate` is missing when no call's vendor counted
-its prompt (#10921).
+the prompt of calls with no cache to count, left out of both sides: those
+whose vendor didn't say what it cached (Kiro), and embeddings, reranking,
+decisions, images, videos, transcriptions and speech, which no vendor
+caches (#12099). A decision is known by its model (Jev, Clef) or by
+`/v1/decisions`. `cache_hit_rate` is missing when nothing else is left
+(#10921).
 
 A period is `today`, `7d`, `30d` or `all`, which begin at a local
 midnight; days picked as `YYYY-MM-DD..YYYY-MM-DD` (either end may name its

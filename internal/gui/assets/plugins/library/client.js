@@ -1861,8 +1861,10 @@ magpie.plugin("library", (ctx) => {
     if (lib) back.title = t("magpie keeps a copy of every file before it writes it.") + "\n" + tilde(lib.backups);
     else back.disabled = true;
     acts.append(more, back);
-    // Artifacts' way in where the header's row has no tab for it (markNav)
-    const art = button("", "lib-toart", () => window.show("artifacts"));
+    // Artifacts' way in where the header's row has no tab for it (markNav).
+    // jumpFrom (app.js) gives the header its Back: nothing on the page led
+    // back here (saddestasianman on X)
+    const art = button("", "lib-toart", () => { jumpFrom("artifacts"); window.show("artifacts"); });
     art.title = t("Artifacts");
     art.append(glyph(GLYPH.doc, "lib-mini"), el("span", "", t("Artifacts")));
     art.setAttribute("aria-label", t("Artifacts"));
@@ -2003,6 +2005,7 @@ magpie.plugin("library", (ctx) => {
   let memDraft = null;   // its fields as typed
   let memRemoving = null; // the memory whose Delete was clicked once
   let memMore = false;   // the Advanced fold under the card, opened by the user
+  let instrMore = false; // the one under the instructions' agents
   let mcpMore = null;    // the MCP tab's Advanced fold, as the user left it
   let skillMore = null;  // the Skills tab's Advanced fold, as the user left it
   // Select (RealZeroP27 on X): a box on each memory shown, and a bar that
@@ -4237,6 +4240,18 @@ magpie.plugin("library", (ctx) => {
     const skip = shownAgents().filter((a) => !a.instructions && !a.asleep);
     if (skip.length) body.append(el("p", "lib-aside", t(skip.length > 1 ? "{agents} keep no user-wide instructions file." : "{agents} keeps no user-wide instructions file.", { agents: skip.map((a) => a.name).join(", ") })));
     body.append(...asleepAsides(rows.filter((a) => a.asleep)));
+    // an edited row's Take into the library, done by itself (AXmake110 on X).
+    // Open while it is on, or while the user keeps it open.
+    {
+      const what = t("Take agents' edits into the library automatically");
+      const [more, rest] = advFold({ cls: "lib-instrmore", open: instrMore || !!iv.takeEdits, keep: (o) => { instrMore = o; }, inner: "list lib-list" });
+      const r = el("div", "row lib-row lib-instrtake");
+      const w = el("div", "who");
+      w.append(el("div", "name", what));
+      r.append(glyph(GLYPH.rule), w, toggle(!!iv.takeEdits, what, (on) => change("instructions/save", { takeEdits: on }, on ? t("Agents' edits go into the library by themselves now") : t("Agents' edits stay in their own files until you take them"))));
+      rest.append(r);
+      body.append(more);
+    }
     // a project's own, so the shared ones keep what holds everywhere
     // (VictorHong1022 on X), as a project has skills of its own
     renderProjects(body, "instructions");

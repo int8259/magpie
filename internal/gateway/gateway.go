@@ -3406,6 +3406,11 @@ func (s *Server) countTokens(w http.ResponseWriter, r *http.Request) {
 	if countHeld(w, r, provider.Anthropic, id, askedName) {
 		return
 	}
+	// nor on a member of a routing group that is in one bound to other
+	// keys: on the first that isn't
+	if ok {
+		p, model = countedLead(r, id, p, model)
+	}
 	// a routing group held to some accounts counts on one of them, or
 	// the local estimate says the count, as for a key's (countOn)
 	r = heldByGroupAt(r, id)
@@ -3435,7 +3440,8 @@ func (s *Server) countTokens(w http.ResponseWriter, r *http.Request) {
 	// Count the same masked prompt that generation sends to the vendor,
 	// and the one as written where generation sends that, masked only
 	// then (#3973)
-	if _, ms, isGroup := provider.FindGroup(id); !ok || !unredactedRoute(p, model, isGroup, ms) {
+	_, ms, isGroup := provider.FindGroup(id)
+	if ms = openMembers(r, ms); !ok || !unredactedRoute(p, model, isGroup, ms) {
 		if fp, before := maskedBefore(r); before {
 			// masked by the magpie that passed it on (serve)
 			r = withMaskedAs(r, fp)
@@ -3448,7 +3454,9 @@ func (s *Server) countTokens(w http.ResponseWriter, r *http.Request) {
 			// counted where generation goes: the model set for a request
 			// masking would change, as written (maskRouteFor)
 			if to := maskRouteFor(agentTurn(r), hits); to != "" {
-				p, model, ok = provider.Resolve(to)
+				if p, model, ok = provider.Resolve(to); ok {
+					p, model = countedLead(r, to, p, model)
+				}
 			} else {
 				w, body = rw, b
 				r = withMaskedAs(r, ownMaskedAs(r.Context()))
@@ -3726,7 +3734,8 @@ func (s *Server) handle(from provider.Protocol) http.HandlerFunc {
 			// a tool in MCP's, Anthropic's or Responses' shape, which
 			// no Chat API takes, in the Chat shape for every route (#2622)
 			body = shapeChatTools(body)
-			// and a tool_choice naming one flat (Cursor's)
+			// and a tool_choice naming one, or a list of them, flat
+			// (Cursor's)
 			body = shapeChatChoice(body)
 		}
 		// Claude Code's headers, for a test asked as Claude Code to ask
@@ -4397,6 +4406,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	g = g.Live() // a manual group's rules wait
 	// routed as the calling key says, where it says (justforlxz on X)
 	g = keyRouted(access.Caller(r.Context()), g)
+	// a group in it bound to other gateway keys is out of it for this one
+	ms = openMembers(r, ms)
 	// a model on this machine or the local network that the user set to
 	// go unmasked gets the request as written (lc on Discord), and it
 	// isn't masked on its way, the request archive on or not: the archive
@@ -4432,6 +4443,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				model, _ = provider.ResolveTo(&p, to)
 				g, ms, isGroup = provider.FindGroup(to)
 				g = keyRouted(access.Caller(r.Context()), g.Live())
+				ms = openMembers(r, ms)
 				sentWhole = true
 				move(to, movedPrivacy)
 			} else {
@@ -4485,7 +4497,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			checked = g.Ref()
 		}
 		st, msg := keyModelRefusal(w, keyWho, checked)
-		if st == http.StatusForbidden && !(isGroup && groupBarred(keyWho, g)) && moved == nil && checked != call.Model {
+		if st == http.StatusForbidden && !(isGroup && groupShut(keyWho, g, ms)) && moved == nil && checked != call.Model {
 			// a model no stand-in moved is named as the client sent it,
 			// a bare id, an alias or auto/<model>: the provider magpie
 			// found it at is not the key's to learn (aiandcloud on X)
@@ -4827,8 +4839,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	} else {
 		// a routing group among the fallbacks is routed as a request to it
 		// would be, its pause rules too (pausedOut's); no other rule of it
-		// is looked at, so none sends it a member kept for them
+		// is looked at, so none sends it a member kept for them. One bound
+		// to other gateway keys than the request's is passed over (#5827)
 		pausedIn := func(fg provider.Group, fms []provider.Member) []provider.Member {
+			if withGatewayKey(r) {
+				if groupBarred(access.Caller(r.Context()), fg) {
+					return nil
+				}
+				fms = keyMembers(access.Caller(r.Context()), fms)
+			}
 			folder := ""
 			if provider.PausesByFolder(fg, fms) {
 				folder = factsOf(from, body).dir
@@ -9486,7 +9505,7 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 	// which reads that SSE and writes the JSON. Relaying it would hand the
 	// client the data: lines under a 200. Vertex AI answers generateContent
 	// whole, and a translation would drop what the client asked that magpie
-	// doesn't read (its safetySettings, topK, schema, thinkingBudget 0)
+	// doesn't read (its schema, thinkingBudget 0)
 	if relay && from == provider.Gemini && !streamOf(body) && !p.IsVertex() {
 		relay = false
 		// one asking an image's size or shape (imageConfig) is translated
@@ -10741,6 +10760,11 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// the other models the request names, for a key held to some, and for
 	// those the user turned off (key_model_fields.go)
 	body = heldBody(r, p, proto, upstream, body)
+	if proto == provider.Chat || proto == provider.Responses {
+		// the tools the client held the model to, for an API that isn't
+		// known to read such a list (allowed_tools.go)
+		body = allowedAsTools(p, body)
+	}
 	var relModel func()
 	cuts := passthroughCuts(p, proto, model, upstream)
 	if proto == provider.Anthropic && !anthropicModel.MatchString(model) && !provider.Reasonless(p.ID, model) &&
@@ -13032,9 +13056,10 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			req, _ = requiredFilledReq(req)
 		}
 		// only a provider that searches by itself is asked to
-		if want := web && searchesFor(p, to, model, req); want != req.WebSearch {
+		if want := web && searchesFor(p, to, model, req); want != req.WebSearch || want && req.WebSearchScoped {
 			r := *req
-			r.WebSearch, req = want, &r
+			r.WebSearch, r.siteShape = want, siteShapeOf(p, to, model)
+			req = &r
 		}
 		if ownKey != "" {
 			// only Chat and Responses carry it
@@ -13285,6 +13310,9 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			// been tried with it
 			body = withoutLoneToolChoice(body)
 		}
+		if to == provider.Responses {
+			body = listedChoice(p, req, body)
+		}
 		if to == provider.Responses && validatesItemIDs(p) || !s.fits(p.ID, itemIDsRefused(model), to) {
 			// and the input items' ids go as an upstream that checks them
 			// takes them, as a relayed one's do: the built request replays
@@ -13296,7 +13324,7 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			// opaque state in long call_ids, which must go back unchanged.
 			body = checkedIDs(to, body)
 		}
-		if to == provider.Chat && req.WebSearch && (p.IsRemoteMagpie() || chatPluginSearches(p)) {
+		if to == provider.Chat && req.hostedSearch() && (p.IsRemoteMagpie() || chatPluginSearches(p)) {
 			// the other magpie, or a chat plugin whose upstream searches, searches for it
 			body = withFields(body, map[string]any{"web_search_options": map[string]any{}})
 		}
@@ -14535,7 +14563,20 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	if request.Advisor != "" {
 		request.Advisor = advisorNamed(r, request.Advisor)
 	}
+	if request.WebSearch {
+		if said := request.sitesRefused(); said != "" {
+			return writeError(w, from, 400, said), said
+		}
+	}
 	upstream := provider.UpstreamNameIn(wiresOf(r.Context()), p.ID, model)
+	if request.WebSearch && request.WebSearchScoped && searching(r.Context()) &&
+		!slices.ContainsFunc(s.usable(p, model), func(t provider.Protocol) bool { return searchesFor(p, t, model, request) }) {
+		// magpie's own searcher, whose pages are held to the sites once
+		// found (searchWith): asked without them where it can't be told
+		open := *request
+		open.openSearch()
+		request = &open
+	}
 	if request.WebSearch && !magpieSearches(r.Context(), p) {
 		// an API on which the provider searches by itself comes first;
 		// without one, its model is given magpie's search. A searcher
@@ -14621,7 +14662,7 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	stream := request.Stream
 	request.Stream = true
 	if stream {
-		return s.streamTranslated(w, r, p, from, to, request, model, zen, u)
+		return s.streamTranslated(w, r, p, from, to, request, len(body), model, zen, u)
 	}
 	// asked whole of a provider the user added, as the client asked
 	// (wholeAsAsked), unless its backend turned that away for the model
@@ -15105,11 +15146,9 @@ func afterParse(proto provider.Protocol, body []byte, req *Request) (*Request, e
 
 func requiredAllowlist(proto provider.Protocol, body []byte) bool {
 	switch proto {
-	case provider.Responses:
-		var q struct {
-			ToolChoice struct{ Type, Mode string } `json:"tool_choice"`
-		}
-		return decodeJSON(body, &q) == nil && q.ToolChoice.Type == "allowed_tools" && q.ToolChoice.Mode == "required"
+	case provider.Responses, provider.Chat:
+		a, listed, err := allowedToolsOf(json.RawMessage(topGet(body, "tool_choice").Raw))
+		return listed && err == nil && a.Mode == "required"
 	case provider.Gemini:
 		var q struct {
 			ToolConfig struct {
@@ -15396,6 +15435,13 @@ func relayEvents(events <-chan Event, sw *sseWriter, enc streamEncoder, see func
 }
 
 func encoder(proto provider.Protocol, w *sseWriter, r *Request, usage ...*Usage) streamEncoder {
+	enc, _ := encoderLetting(proto, w, r, usage...)
+	return enc
+}
+
+// encoderLetting is encoder, and what lets go of r's conversation: a reply
+// that no longer needs it calls that, and its calls' ids are still known.
+func encoderLetting(proto provider.Protocol, w *sseWriter, r *Request, usage ...*Usage) (streamEncoder, func()) {
 	enc := makeEncoder(proto, w, r)
 	if len(usage) > 0 && usage[0] != nil {
 		enc = &usageEncoder{streamEncoder: enc, usage: usage[0]}
@@ -15420,10 +15466,13 @@ func encoder(proto provider.Protocol, w *sseWriter, r *Request, usage ...*Usage)
 	}
 	// a call whose id another has goes out under one of its own
 	// (distinct_call_ids.go, #11235)
-	enc = &distinctIDEncoder{streamEncoder: enc, ids: replyCallIDs{msgs: r.Messages}}
+	ids := &distinctIDEncoder{streamEncoder: enc, ids: replyCallIDs{msgs: r.Messages}}
 	// a call naming no function reaches no client, nor any encoder
 	// beneath (nameless_calls.go, #7565)
-	return &namelessEncoder{streamEncoder: enc}
+	return &namelessEncoder{streamEncoder: ids}, func() {
+		ids.ids.letTurns()
+		r.Messages = nil
+	}
 }
 
 func makeEncoder(proto provider.Protocol, w *sseWriter, r *Request) streamEncoder {

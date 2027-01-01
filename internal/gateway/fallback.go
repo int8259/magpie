@@ -216,8 +216,11 @@ type capHold struct {
 	own    bool
 	spends string
 	// pace: held by the pace that window is kept to (provider.CapHold.Pace):
-	// cap is then the share of its time gone by, back when time catches up
+	// cap is then the share of it free to use so far, back when more is
 	pace bool
+	// some: the cap stops chosen models only, the one asked among them
+	// (provider.CapHold.Some)
+	some bool
 }
 
 // capHoldOf is the hold h of the account a, its caps caps, puts on it:
@@ -227,7 +230,7 @@ type capHold struct {
 func capHoldOf(h *provider.CapHold, a *provider.Account, al provider.Allowance, caps provider.WindowCaps) *capHold {
 	id, plugin := strings.CutPrefix(a.UsageAgent(), "plugin:")
 	wallet := plugin && provider.WalletPastPlan(id)
-	out := &capHold{cap: h.Cap, used: h.Used, back: h.Back, noCredits: h.Credits, credits: h.Credits && a.Agent == "codex" && al.OnCredits(), extra: h.Credits && a.Agent == "claude", wallet: h.Credits && wallet, amount: h.Amount, count: h.Count, unit: h.Unit, window: h.Window, own: h.Own, pace: h.Pace}
+	out := &capHold{cap: h.Cap, used: h.Used, back: h.Back, noCredits: h.Credits, credits: h.Credits && a.Agent == "codex" && al.OnCredits(), extra: h.Credits && a.Agent == "claude", wallet: h.Credits && wallet, amount: h.Amount, count: h.Count, unit: h.Unit, window: h.Window, own: h.Own, pace: h.Pace, some: h.Some}
 	if !h.Credits && !h.Pace && !caps.Credits {
 		switch {
 		case a.Agent == "codex":
@@ -300,7 +303,7 @@ func keyCapHeld(p *provider.Provider, k provider.KeyAccount, model string, now t
 	if h == nil {
 		return nil
 	}
-	out := &capHold{cap: h.Cap, used: h.Used, back: h.Back, amount: h.Amount, count: h.Count, unit: h.Unit}
+	out := &capHold{cap: h.Cap, used: h.Used, back: h.Back, amount: h.Amount, count: h.Count, unit: h.Unit, some: h.Some}
 	if h.Pace {
 		// which window is told: nothing else says what it is ahead in
 		out.window, out.own, out.pace = h.Window, true, true
@@ -1431,7 +1434,7 @@ func capHeld(p, acct *provider.Provider, model string, now time.Time) *capHold {
 		return nil
 	}
 	a := acct.Account
-	caps := provider.HoldCaps(*p, a.Agent, a.User)
+	caps := p.CapsOn(provider.HoldCaps(*p, a.Agent, a.User), model)
 	if a.Agent == "codex" && freeOnChatGPT(model, a.Plan) {
 		// a call ChatGPT counts in no window spends nothing a usage cap
 		// keeps (#1593); credits set not to be spent still hold it at
@@ -1449,7 +1452,7 @@ func capHeld(p, acct *provider.Provider, model string, now time.Time) *capHold {
 			// what can't be told is not spent (plugins#349)
 			if why := carefulDoubt(a, al, known, m, caps, now); why != "" {
 				used, _ := al.For(m, now)
-				return &capHold{cap: capShare(caps), used: used, unread: why}
+				return &capHold{cap: capShare(caps), used: used, unread: why, some: caps.Some}
 			}
 		}
 		return nil
@@ -1559,8 +1562,8 @@ func checkpointCappedError(model string, cp checkpointWriter, ws []Weighed, now 
 }
 
 // heldUntil is what lets the accounts of ws held go on, as a refusal says
-// it after "once": window renewing, for those at a share, time catching up
-// with what was used for those ahead of their pace.
+// it after "once": window renewing, for those at a share, more of their
+// windows being free for those ahead of their pace.
 func heldUntil(ws []Weighed, window string) string {
 	share, pace := false, false
 	for _, w := range ws {
@@ -1572,9 +1575,9 @@ func heldUntil(ws []Weighed, window string) string {
 	case !pace:
 		return window + " renews"
 	case !share:
-		return "time has caught up with its use"
+		return "more of it is free to use"
 	}
-	return window + " renews, or time has caught up with its use"
+	return window + " renews, or more of it is free to use"
 }
 
 // heldReasons is what holds each account of ws held at a share, and the
@@ -1591,12 +1594,18 @@ func heldReasons(ws []Weighed, now time.Time) ([]string, time.Time) {
 		if w.CapWindow != "" {
 			of = "its " + strconv.Quote(w.CapWindow) + " window"
 		}
-		s := fmt.Sprintf("%s (%s) is at %s%% of %s, past its %s%% cap", w.Name, w.shown(), capUsedText(w.Used, w.capShare()), of, capText)
+		// a cap that stops chosen models only is the model's: the
+		// account's others go on past it (provider/cap_models.go)
+		on := ""
+		if w.CapSome {
+			on = " on " + w.Model
+		}
+		s := fmt.Sprintf("%s (%s) is at %s%% of %s, past its %s%% cap%s", w.Name, w.shown(), capUsedText(w.Used, w.capShare()), of, capText, on)
 		if w.CapTurn > 0 && w.Used < w.capShare() {
-			s = fmt.Sprintf("%s (%s) is at %s%% of %s, and its next turn would take it past its %s%% cap: %s", w.Name, w.shown(), capUsedText(w.Used, w.capShare()), of, capText, capTurnWhy(w.CapTurn, w.CapAhead))
+			s = fmt.Sprintf("%s (%s) is at %s%% of %s, and its next turn would take it past its %s%% cap%s: %s", w.Name, w.shown(), capUsedText(w.Used, w.capShare()), of, capText, on, capTurnWhy(w.CapTurn, w.CapAhead))
 		}
 		if w.CapPace {
-			s = fmt.Sprintf("%s (%s) is at %s%% of %s and kept to its pace, with %s%% of its time gone by", w.Name, w.shown(), capUsedText(w.Used, w.capShare()), of, capText)
+			s = fmt.Sprintf("%s (%s) is at %s%% of %s and kept to its pace%s, with %s%% of it free to use so far", w.Name, w.shown(), capUsedText(w.Used, w.capShare()), of, on, capText)
 		}
 		var spends string
 		if w.CapSpends != "" && !w.NoCredits && w.SpendCap == 0 && !w.Budget && w.Unread == "" {
@@ -1606,7 +1615,7 @@ func heldReasons(ws []Weighed, now time.Time) ([]string, time.Time) {
 			spends = fmt.Sprintf(". It is set to spend %s, which are spent only past 100%% of a window, so this cap holds it before any are", spendsText(w.CapSpends))
 		}
 		if w.CapAmount > 0 {
-			s = fmt.Sprintf("%s (%s) has used %s %s of a usage window, past its cap of %s", w.Name, w.shown(), amountText(w.CapCount), w.CapUnit, amountText(w.CapAmount))
+			s = fmt.Sprintf("%s (%s) has used %s %s of a usage window, past its cap of %s%s", w.Name, w.shown(), amountText(w.CapCount), w.CapUnit, amountText(w.CapAmount), on)
 		}
 		if w.SpendCap > 0 || w.BudgetTokens > 0 {
 			capText, spentText := usd(w.SpendCap), usd(w.Spent)
@@ -1644,6 +1653,9 @@ func heldReasons(ws []Weighed, now time.Time) ([]string, time.Time) {
 			if soonest.IsZero() || w.CapBack.Before(soonest) {
 				soonest = *w.CapBack
 			}
+		}
+		if w.CapSome {
+			s += " (the account's other models still go)"
 		}
 		held = append(held, s+spends)
 	}
@@ -1738,6 +1750,10 @@ func spendsText(spends string) string {
 // cap, or the meter of a window whose own cap holds it, by name when
 // one account is held (zwm_vincent on X, with a cap on each window).
 func capAdvice(ws []Weighed) string {
+	off := ""
+	if capSomeOnly(ws) {
+		off = ", or take the model off those the cap stops"
+	}
 	if w := capHeldOne(ws); w != nil && w.CapWindow != "" {
 		// the account by the name the reason gives it: one the user named
 		// isn't told by its sign-in here either
@@ -1747,15 +1763,30 @@ func capAdvice(ws []Weighed) string {
 		}
 		where, cmd := "Providers → the account's Usage cap", fmt.Sprintf("magpie provider account-cap %s %s <percent|off>", w.Provider, who)
 		if w.CapPace {
-			return fmt.Sprintf("turn off Keep pace on that window in magpie (Providers → the account's %s meter, or magpie provider account-cap %s %s --window %s no-pace)", strconv.Quote(w.CapWindow), w.Provider, who, shellWord(w.CapWindow))
+			return fmt.Sprintf("turn off Keep pace on that window in magpie (Providers → the account's %s meter, or magpie provider account-cap %s %s --window %s no-pace)", strconv.Quote(w.CapWindow), w.Provider, who, shellWord(w.CapWindow)) + off
 		}
 		if w.CapOwn {
 			where = fmt.Sprintf("Providers → the account's %s meter", strconv.Quote(w.CapWindow))
 			cmd = fmt.Sprintf("magpie provider account-cap %s %s --window %s <percent|none>", w.Provider, who, shellWord(w.CapWindow))
 		}
-		return fmt.Sprintf("raise or lift the cap in magpie (%s, or %s)", where, cmd)
+		return fmt.Sprintf("raise or lift the cap in magpie (%s, or %s)", where, cmd) + off
 	}
-	return "raise or lift the cap in magpie (Providers → the account's cap, or magpie provider account-cap)"
+	return "raise or lift the cap in magpie (Providers → the account's cap, or magpie provider account-cap)" + off
+}
+
+// capSomeOnly says whether every one of ws held is held at a cap that stops
+// chosen models only (Weighed.CapSome).
+func capSomeOnly(ws []Weighed) bool {
+	some := false
+	for _, w := range ws {
+		if w.Capped > 0 {
+			if !w.CapSome {
+				return false
+			}
+			some = true
+		}
+	}
+	return some
 }
 
 // heldAdvice is how to go on now past what heldBy says holds, by what
@@ -1945,7 +1976,7 @@ func barredOf(cs []candidate, q *provider.Provider, fallback bool, from provider
 			w.Used, w.NoCredits, w.ExtraUsage, w.Wallet, w.Unread, w.CapTurn, w.CapAhead = h.used, h.noCredits, h.extra, h.wallet, h.unread, h.turn, h.ahead
 			w.CreditsLeft = h.credits
 			w.CapAmount, w.CapCount, w.CapUnit = h.amount, h.count, h.unit
-			w.CapWindow, w.CapOwn, w.CapSpends, w.CapPace = h.window, h.own, h.spends, h.pace
+			w.CapWindow, w.CapOwn, w.CapSpends, w.CapPace, w.CapSome = h.window, h.own, h.spends, h.pace, h.some
 			if sp := h.spend; sp != nil {
 				w.SpendCap, w.Spent, w.SpendPeriod = sp.usd, sp.spent, sp.period
 				w.SpendAmount, w.SpendCur, w.SpendRate = sp.amount, sp.cur, sp.rate
@@ -4271,8 +4302,10 @@ type holdWriter struct {
 	// text and no call — fails it, for that member to answer instead
 	// (emptyEnded, #6712, #7446); spoke says the held
 	// reply has said something, read whole (wantWhole) past its first
-	// content
-	emptyFails, spoke bool
+	// content; compacted says that was Codex's history compacted
+	// (eventCompacted), which an event of no output and no tokens after it
+	// doesn't undo (emptyCompleted)
+	emptyFails, spoke, compacted bool
 
 	// canned reads the held reply's text for a filter's canned line
 	// said as all of it (cannedRefusals, #10389)
@@ -4874,8 +4907,9 @@ func (h *holdWriter) scan() {
 		switch kind {
 		case eventLead:
 			continue
-		case eventBlank:
+		case eventBlank, eventCompacted:
 			h.spoke = true
+			h.compacted = h.compacted || kind == eventCompacted
 			continue
 		case eventBuffering:
 			h.buffered = true
@@ -4889,6 +4923,9 @@ func (h *holdWriter) scan() {
 			h.thinking = true
 			continue
 		case eventError, eventRefusalError:
+			if h.compacted && msg == emptyCompleted {
+				break // it completed with the compacted history in it
+			}
 			h.failure, h.failMsg = status, msg
 			h.refused = kind == eventRefusalError
 			if h.stop != nil {
@@ -5927,6 +5964,11 @@ const (
 	// something all the same, so a reply that ends after it is no empty
 	// one (scan)
 	eventBlank
+	// eventCompacted is Codex's history compacted (streamPart.compacted),
+	// whole: the answer to a turn that asked only for that, with no text
+	// beside it. Held as eventBlank is — an error after it still fails the
+	// try — and the reply that ends after it has answered (#11821)
+	eventCompacted
 )
 
 // emptyEnded is what a try whose reply ended with nothing in it — no
@@ -6044,7 +6086,7 @@ func outputSays(raw json.RawMessage) bool {
 	if json.Unmarshal(raw, &items) != nil {
 		return false
 	}
-	return slices.ContainsFunc(items, func(p streamPart) bool { return p.Type != "reasoning" && p.said() })
+	return slices.ContainsFunc(items, streamPart.answers)
 }
 
 // refusedNote is what a refusal is noted as: the vendor's own reason.
@@ -6090,6 +6132,8 @@ type streamPart struct {
 	Type  string `json:"type"`
 	Text  string `json:"text"`
 	Think string `json:"thinking"`
+	// a compaction item's history, sealed
+	Sealed json.RawMessage `json:"encrypted_content"`
 	// a Responses item's
 	Content []struct {
 		Text    string `json:"text"`
@@ -6108,6 +6152,24 @@ func (p streamPart) thought() bool {
 		return true
 	}
 	return false
+}
+
+// answers tells whether a whole reply's item or block answers the turn:
+// text or a call, or Codex's history compacted. Reasoning answers nothing
+// (#7446).
+func (p streamPart) answers() bool { return p.said() && !p.thought() || p.compacted() }
+
+// compacted tells whether p is Codex's history compacted by the vendor: a
+// compaction item with what it sealed. A Responses reply to a turn that
+// asks for that holds nothing else, and was taken for an empty one
+// (#11821, hechieh151889 on X). One without its seal gives nothing to go
+// on from.
+func (p streamPart) compacted() bool {
+	if !slices.Contains(sealedCompactionKinds, p.Type) {
+		return false
+	}
+	var seal string
+	return json.Unmarshal(p.Sealed, &seal) == nil && seal != ""
 }
 
 // said tells whether a part says anything an agent would show or act on:
@@ -6290,6 +6352,9 @@ func eventOf(name string, data []byte) (kind, status int, msg string) {
 		typ == "response.reasoning.delta", typ == "response.reasoning.done",
 		typ == "response.reasoning_summary.delta", typ == "response.reasoning_summary.done":
 		return eventThinking, 0, ""
+	// Codex's history compacted, the whole of it: an added one is a frame
+	case typ == "response.output_item.done" && v.Item.compacted():
+		return eventCompacted, 0, ""
 	// what only frames a reply, before anything is said in it — held with
 	// its start, so a refusal after it can still go to another
 	case typ == "content_block_start" && !v.ContentBlock.said(),
@@ -6953,7 +7018,7 @@ func readWhole(b []byte) (msg string, refused, empty bool) {
 	// answersNone: nothing said but reasoning, which answers nothing
 	// (#7446); a refusal's "nothing said" above still counts it
 	answersNone := func(ps []streamPart) bool {
-		return !slices.ContainsFunc(ps, func(p streamPart) bool { return p.said() && !p.thought() })
+		return !slices.ContainsFunc(ps, streamPart.answers)
 	}
 	if r, ok := filterReasons[v.StopReason]; ok && r == "refusal" && none(v.Content) {
 		return refusedDetail(r, v.StopDetails), true, false
