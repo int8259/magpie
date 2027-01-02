@@ -453,7 +453,10 @@ var startUp = func() {
 	if _, err := pluginrt.Settle(); err != nil {
 		fmt.Fprintf(os.Stderr, "magpie: plugins.yml: %v\n", err)
 	}
-	// the folder is there now: no other account may open it
+	// the config folder is there now, and the cache is made here, before
+	// what first writes to it makes it one every account may open: no other
+	// account may open either
+	_ = os.MkdirAll(appdir.Cache(), 0o700)
 	appdir.KeepPrivate()
 	// nor put another program in this one's place
 	update.KeepProgram()
@@ -814,6 +817,9 @@ func run(args []string) error {
 	// ran Desktop from the user's Claude.app, which then wouldn't open
 	// beside it (baranwang on X)
 	gateway.WhileServing = append(gateway.WhileServing, agent.KeepClaudeMagpieCurrent)
+	// and the sessions Claude Desktop lists the same on and off magpie,
+	// for a user who turned that on (#12126)
+	gateway.WhileServing = append(gateway.WhileServing, agent.KeepDesktopSessions)
 	// and every agent's own telemetry off while Settings › Privacy & Security says so,
 	// an agent found since too
 	gateway.WhileServing = append(gateway.WhileServing, agent.KeepTelemetryAllOff)

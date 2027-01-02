@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -255,6 +256,71 @@ func TestScrubKeys(t *testing.T) {
 	}
 }
 
+// vendorKeySpans walks a run of a key's characters at once, and asks each kind
+// of key only where its first characters can be. It finds what asking every
+// kind at every word does, whatever two keys stand side by side.
+func TestVendorKeysFoundWhereverTwoMeet(t *testing.T) {
+	eachWord := func(s string) (found []span) {
+		for i := 0; i < len(s); i++ {
+			if !alnumByte(s[i]) || i > 0 && tokenByte(s[i-1]) {
+				continue
+			}
+			n, kind := telegramToken(s[i:]), "TOKEN"
+			if n == 0 {
+				n, kind = zhipuKey(s[i:]), "API_KEY"
+			}
+			if n == 0 {
+				n, kind = discordToken(s[i:]), "TOKEN"
+			}
+			if n == 0 {
+				n, kind = privateKeyInBase64(s[i:]), "PRIVATE_KEY"
+			}
+			if n == 0 {
+				var runs [2]struct{ from, to int }
+				n, kind = max(vendorKeys().at(s, i, &runs)-i, 0), "API_KEY"
+			}
+			if n > 0 {
+				found = append(found, span{i, i + n, kind, ByRule, 0, false, knownByUnknown, ""})
+				i += n
+			}
+		}
+		return found
+	}
+	discord := func(id string) string {
+		return base64.RawURLEncoding.EncodeToString([]byte(id)) + "." + wordKey(6) + "." + wordKey(38)
+	}
+	keys := []string{
+		"7123456789:AA" + wordKey(33), "91234567:AA" + wordKey(33), hexKey(32) + "." + wordKey(16),
+		discord("1234567890123456789"), discord("4234567890123456789"), discord("9234567890123456789"),
+		base64.StdEncoding.EncodeToString([]byte("-----BEGIN " + "RSA PRIVATE KEY-----\n" + wordKey(64) + "\n" + wordKey(64) + "\n-----END RSA PRIVATE KEY-----\n")),
+	}
+	for _, k := range keys {
+		if len(vendorKeySpans(k)) != 1 {
+			t.Fatalf("%.12s… is no key alone", k)
+		}
+	}
+	for head, rest := range vendorSamples() {
+		keys = append(keys, head+rest)
+	}
+	had := 0
+	for _, a := range keys {
+		for _, b := range keys {
+			for _, by := range []string{"", " ", "-", "_", "x", "/", ".", ". ", "=", "é", "\n"} {
+				for _, s := range []string{by + a + by + b + by, a + by + b} {
+					got, want := vendorKeySpans(s), eachWord(s)
+					if !slices.Equal(got, want) {
+						t.Fatalf("%.12s… and %.12s… with %q: %v, want %v", a, b, by, got, want)
+					}
+					had += len(want)
+				}
+			}
+		}
+	}
+	if had < 20000 {
+		t.Errorf("only %d keys found", had)
+	}
+}
+
 // A page an agent reads can hold a head over and over, each where a word
 // begins inside one run of a key's characters. Read to the run's end at
 // each, a megabyte of it held a request for minutes.
@@ -279,6 +345,74 @@ func BenchmarkVendorKeySpans(b *testing.B) {
 	for b.Loop() {
 		if len(vendorKeySpans(s)) != 0 {
 			b.Fatal("found one")
+		}
+	}
+}
+
+// next stops at the first leastKey of a key's characters on end, wherever they
+// are, and passes over what is shorter.
+func TestVendorKeysAreLookedForInLongRuns(t *testing.T) {
+	keys := vendorKeys()
+	for n := range 2*leastKey + 2 {
+		for long := leastKey - 2; long < 2*leastKey+2; long++ {
+			for _, pre := range []string{strings.Repeat(" ", n), strings.Repeat("a ", n), strings.Repeat("a", leastKey-1) + strings.Repeat(" ", n+1)} {
+				for _, after := range []string{"", " ", " abc ", strings.Repeat(" ", leastKey)} {
+					s := pre + strings.Repeat("k", long) + after
+					from, to := len(pre), len(pre)+long
+					if long < leastKey {
+						from, to = len(s), len(s)
+					}
+					if a, b := keys.next(s, 0); a != from || b != to {
+						t.Fatalf("%q: %d to %d, want %d to %d", s, a, b, from, to)
+					}
+				}
+			}
+		}
+	}
+}
+
+// No key is shorter than leastKey, and its first leastKey bytes are of chars:
+// what vendorKeySpans passes over holds none, wherever a key stands.
+func TestVendorKeysAreNoneTooShort(t *testing.T) {
+	keys := vendorKeys()
+	const letters = "k9Zt4Qw8Lm2Xv7Rb"
+	shapes := []string{letters, hexKey(16), "0123456789012345", "abcdefghijklmnop", "aaaaaaaaaaaaaaaa", "A-b_C-d_E-f_G-h_", "a1.b2.c3.d4.e5.f", "a+1/b=2+c/3=d+4/"}
+	heads := 0
+	for _, by := range keys.by {
+		for _, k := range by {
+			heads++
+			for n := 0; len(k.head)+n < leastKey; n++ {
+				for _, x := range shapes {
+					if k.rest(x[:n]) {
+						t.Errorf("%s with %q is a key", k.head, x[:n])
+					}
+				}
+			}
+		}
+	}
+	if heads < 150 {
+		t.Errorf("only %d heads", heads)
+	}
+	all := []string{"7123456789:AA" + wordKey(33), hexKey(32) + "." + wordKey(16)}
+	for head, rest := range vendorSamples() {
+		all = append(all, head+rest)
+	}
+	for _, key := range all {
+		if len(key) < leastKey {
+			t.Errorf("%.12s… has %d bytes", key, len(key))
+			continue
+		}
+		for _, c := range []byte(key[:leastKey]) {
+			if !keys.chars[c] {
+				t.Errorf("%.12s… has %q", key, c)
+			}
+		}
+		for n := range 2*leastKey + 2 {
+			for _, pre := range []string{strings.Repeat(" ", n), strings.Repeat("a ", n), strings.Repeat(" ", n) + "ab "} {
+				if got := vendorKeySpans(pre + key + " x"); len(got) != 1 || got[0].start != len(pre) {
+					t.Fatalf("%.12s… after %q: %v", key, pre, got)
+				}
+			}
 		}
 	}
 }

@@ -100,23 +100,61 @@ const (
 	password           // password, 密码: any word can be one
 )
 
+// the labels in Chinese, Japanese and Korean, by kind
 var (
-	passLabelRe = lazyre.New(`(?:password|passwd|passphrase|passcode|pwd|(?:^|[^a-z])pass|` + strings.Join(lowerAll(cjkPasswordNames), "|") + `)s?$`)
-	keyLabelRe  = lazyre.New(`(?:(?:api|access|secret|account|master|license|auth|signing|encryption|instrumentation|subscription)[-_ ]?key|` +
-		`(?:client|app|api|shared|webhook|jwt|auth|consumer)[-_ ]?secret|(?:access|api|auth|bearer|bot|refresh)[-_ ]?token|credential|` +
-		`api[ ]?(?:密钥|密鑰|秘钥|秘鑰|金钥|金鑰|キー|키)|アクセスキー|访问令牌|存取權杖|アクセストークン)s?$`)
-	tokenLabelRe = lazyre.New(`(?:token|令牌|权杖|權杖|トークン|토큰)s?$`)
-	bareLabelRe  = lazyre.New(`(?:secret|key|` + strings.Join(lowerAll(cjkKeyNames), "|") + `)s?$`)
+	passLabelRe  = lazyre.New(`(?:` + strings.Join(lowerAll(cjkPasswordNames), "|") + `)s?$`)
+	keyLabelRe   = lazyre.New(`(?:api[ ]?(?:密钥|密鑰|秘钥|秘鑰|金钥|金鑰|キー|키)|アクセスキー|访问令牌|存取權杖|アクセストークン)s?$`)
+	tokenLabelRe = lazyre.New(`(?:令牌|权杖|權杖|トークン|토큰)s?$`)
+	bareLabelRe  = lazyre.New(`(?:` + strings.Join(lowerAll(cjkKeyNames), "|") + `)s?$`)
 )
 
-// labelKindOf is the kind of the label that name ends in.
+// what a key, a secret or a token is one of when it follows: API key
+var (
+	keyOwners    = []string{"api", "access", "secret", "account", "master", "license", "auth", "signing", "encryption", "instrumentation", "subscription"}
+	secretOwners = []string{"client", "app", "api", "shared", "webhook", "jwt", "auth", "consumer"}
+	tokenOwners  = []string{"access", "api", "auth", "bearer", "bot", "refresh"}
+)
+
+// labelKindOf is the kind of the label that name ends in, in the singular or
+// with an s. Its last letter says which label it can be.
 func labelKindOf(name string) labelKind {
 	cut := max(0, len(name)-48)
 	for cut < len(name) && !utf8.RuneStart(name[cut]) {
 		cut++
 	}
 	name = lowerASCII(name[cut:])
-	switch {
+	one := strings.TrimSuffix(name, "s")
+	if one == "" {
+		return noLabel
+	}
+	owned := func(word string, by []string, alone labelKind) labelKind {
+		of, ok := strings.CutSuffix(one, word)
+		if !ok {
+			return noLabel
+		}
+		if n := len(of); n > 0 && strings.IndexByte("-_ ", of[n-1]) >= 0 {
+			of = of[:n-1]
+		}
+		if slices.ContainsFunc(by, func(x string) bool { return strings.HasSuffix(of, x) }) {
+			return oneKey
+		}
+		return alone
+	}
+	switch c := one[len(one)-1]; {
+	case c == 'd' && (strings.HasSuffix(one, "password") || strings.HasSuffix(one, "passwd") || strings.HasSuffix(one, "pwd")),
+		c == 'e' && (strings.HasSuffix(one, "passphrase") || strings.HasSuffix(one, "passcode")),
+		c == 's' && (endsInPass(name) || endsInPass(one)):
+		return password
+	case c == 'y':
+		return owned("key", keyOwners, anyKey)
+	case c == 't':
+		return owned("secret", secretOwners, anyKey)
+	case c == 'n':
+		return owned("token", tokenOwners, anyToken)
+	case c == 'l' && strings.HasSuffix(one, "credential"):
+		return oneKey
+	case c < utf8.RuneSelf:
+		return noLabel
 	case passLabelRe.MatchString(name):
 		return password
 	case keyLabelRe.MatchString(name):
@@ -129,21 +167,23 @@ func labelKindOf(name string) labelKind {
 	return noLabel
 }
 
-// labelEnds are the ends of an English label and of what stands between it and
-// its value (copulaRe), and labelLast the last letters of the others.
-var (
-	labelEnds = []string{"key", "token", "password", "secret", "pass", "passwd", "pwd", "passphrase", "passcode", "credential",
-		" is", " to", " was", " as", " of"}
-	labelLast = sync.OnceValue(func() string {
-		var last []rune
-		for _, name := range cjkLabels() {
-			if r, _ := utf8.DecodeLastRuneInString(name); !slices.Contains(last, r) {
-				last = append(last, r)
-			}
+// endsInPass is whether name, in lower case, ends in the word pass: not
+// bypass.
+func endsInPass(name string) bool {
+	before, ok := strings.CutSuffix(name, "pass")
+	return ok && (before == "" || before[len(before)-1] < 'a' || before[len(before)-1] > 'z')
+}
+
+// labelLast are the last letters of the labels that are not English.
+var labelLast = sync.OnceValue(func() string {
+	var last []rune
+	for _, name := range cjkLabels() {
+		if r, _ := utf8.DecodeLastRuneInString(name); !slices.Contains(last, r) {
+			last = append(last, r)
 		}
-		return string(last)
-	})
-)
+	}
+	return string(last)
+})
 
 // endsInLabel says s can end in a label: labelKindOf and copulaRe find none
 // at the end of any other. It is asked first, of every piece of code and every
@@ -155,6 +195,8 @@ func endsInLabel(s string) bool {
 	return endsInOne(s)
 }
 
+// endsInOne says s ends in an English label, in what stands between one and
+// its value (copulaRe), or in the last letter of another label.
 func endsInOne(s string) bool {
 	if s == "" {
 		return false
@@ -164,10 +206,38 @@ func endsInOne(s string) bool {
 		r, _ := utf8.DecodeLastRuneInString(s)
 		return strings.ContainsRune(labelLast(), r)
 	}
-	for _, w := range labelEnds {
-		if c|0x20 == w[len(w)-1] && len(s) >= len(w) && strings.EqualFold(s[len(s)-len(w):], w) {
-			return true
-		}
+	if len(s) < 3 {
+		return false
+	}
+	ends := func(w string) bool { return len(s) >= len(w) && strings.EqualFold(s[len(s)-len(w):], w) }
+	// by their last two letters, which most of a text's words haven't
+	switch uint16(s[len(s)-2])<<8 | uint16(c) | 0x2020 {
+	case 'e'<<8 | 'y':
+		return ends("key")
+	case 'e'<<8 | 'n':
+		return ends("token")
+	case 'r'<<8 | 'd':
+		return ends("password")
+	case 'e'<<8 | 't':
+		return ends("secret")
+	case 's'<<8 | 's':
+		return ends("pass")
+	case 'w'<<8 | 'd':
+		return ends("passwd") || ends("pwd")
+	case 's'<<8 | 'e':
+		return ends("passphrase")
+	case 'd'<<8 | 'e':
+		return ends("passcode")
+	case 'a'<<8 | 'l':
+		return ends("credential")
+	case 'i'<<8 | 's':
+		return ends(" is")
+	case 't'<<8 | 'o':
+		return ends(" to")
+	case 'a'<<8 | 's':
+		return ends(" was") || ends(" as")
+	case 'o'<<8 | 'f':
+		return ends(" of")
 	}
 	return false
 }

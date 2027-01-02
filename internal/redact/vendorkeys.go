@@ -49,14 +49,33 @@ const (
 	letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 )
 
+// vendorHeads are the heads of vendors' keys by their first letter, and a bit
+// for each second letter they have after it.
+type vendorHeads struct {
+	by     [128][]vendorKey
+	second [128]uint64
+	chars  [256]bool // what is in a key's first leastKey bytes, whichever it is
+}
+
+// leastKey is the length of the shortest of vendorKeySpans' keys.
+const leastKey = 16
+
 // vendorKeys are by the head's first letter, so that a word is held to the
 // few heads it could begin with. The table is made on first use.
-var vendorKeys = sync.OnceValue(func() *[128][]vendorKey {
-	by := new([128][]vendorKey)
+var vendorKeys = sync.OnceValue(func() *vendorHeads {
+	keys := new(vendorHeads)
 	add := func(rest func(string) bool, also string, heads ...string) {
 		for _, h := range heads {
-			by[h[0]] = append(by[h[0]], vendorKey{h, rest, also})
+			keys.by[h[0]] = append(keys.by[h[0]], vendorKey{h, rest, also})
+			keys.second[h[0]] |= 1 << (h[1] & 63)
+			for _, c := range []byte(h) {
+				keys.chars[c] = true
+			}
 		}
+	}
+	keys.chars = tokenBytes
+	for _, c := range []byte(base64Too + dotsToo + ":") { // and a Telegram bot's
+		keys.chars[c] = true
 	}
 	// providers and tools of magpie's own presets
 	add(madeUp(40), "", "nvapi-", "jina_", "tgp_v1_")
@@ -225,7 +244,7 @@ var vendorKeys = sync.OnceValue(func() *[128][]vendorKey {
 	add(unbroken(20), "", "tr_dev_", "tr_prod_", "tr_stg_", "tr_pat_", "unkey_", "vtwn_")             // Trigger.dev, Unkey, Val Town
 	add(mixed(20), "", "GR1348941")                                                                   // GitLab's older runners
 	add(unbroken(16), "", "sm_aat_", "sm_pat_", "sm_sat_")                                            // SettleMint
-	return by
+	return keys
 })
 
 // madeUp is n characters or more that read as made up, not as words put
@@ -350,12 +369,20 @@ func hexParts(ns ...int) func(string) bool {
 
 func tokenByte(c byte) bool { return alnumByte(c) || c == '-' || c == '_' }
 
+// tokenBytes is tokenByte of every byte.
+var tokenBytes = func() (t [256]bool) {
+	for c := range t {
+		t[c] = tokenByte(byte(c))
+	}
+	return
+}()
+
 // vendorHead is the head of v, "" where v is no vendor's key as a whole.
 func vendorHead(v string) string {
 	if v == "" || v[0] >= 128 {
 		return ""
 	}
-	for _, k := range vendorKeys()[v[0]] {
+	for _, k := range vendorKeys().by[v[0]] {
 		if rest, ok := strings.CutPrefix(v, k.head); ok && k.rest(rest) {
 			return k.head
 		}
@@ -366,79 +393,128 @@ func vendorHead(v string) string {
 // vendorKeySpans are the keys in s told by their vendor's head, and those
 // that have a form and no head: a Telegram and a Discord bot's token, a
 // Zhipu and an Ollama key, a private key's file in base64. One starts only
-// where a word begins, so s is gone through once.
+// where a word begins, so s is gone through once, and only what of it has
+// leastKey of a key's characters on end is gone through by the byte.
 func vendorKeySpans(s string) (found []span) {
-	take := func(a, b int, kind string) int {
-		found = append(found, span{a, b, kind, ByRule, 0, false, knownByUnknown, ""})
-		return b
-	}
-	keys := vendorKeys()
 	// the runs of a key's characters read last, with base64's and with dots
 	var runs [2]struct{ from, to int }
-words:
+	keys := vendorKeys()
+	to := 0
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !alnumByte(c) || i > 0 && tokenByte(s[i-1]) {
+		if i >= to {
+			if i, to = keys.next(s, i); i == len(s) {
+				break
+			}
+		}
+		if !tokenBytes[s[i]] {
 			continue
 		}
-		if n := telegramToken(s[i:]); n > 0 {
-			i = take(i, i+n, "TOKEN")
-			continue
-		}
-		if n := zhipuKey(s[i:]); n > 0 {
-			i = take(i, i+n, "API_KEY")
-			continue
-		}
-		if n := discordToken(s[i:]); n > 0 {
-			i = take(i, i+n, "TOKEN")
-			continue
-		}
-		if n := privateKeyInBase64(s[i:]); n > 0 {
-			i = take(i, i+n, "PRIVATE_KEY")
-			continue
-		}
-		if i+1 == len(s) {
-			break
-		}
-		for j := range keys[c] {
-			// most words are told from a head by their second letter
-			k := &keys[c][j]
-			if s[i+1] != k.head[1] || !strings.HasPrefix(s[i:], k.head) {
+		if alnumByte(s[i]) && (i == 0 || !tokenBytes[s[i-1]]) {
+			if n, kind := issuedKey(s[i:]); n > 0 {
+				found = append(found, span{i, i + n, kind, ByRule, 0, false, knownByUnknown, ""})
+				i += n
 				continue
 			}
-			from := i + len(k.head)
-			to := from
-			if k.also == "" {
-				for to < len(s) && tokenByte(s[to]) {
-					to++
-				}
-			} else {
-				// a word begins at each / or . inside such a run, and a head
-				// can be at each: the run's end is looked for once
-				run := &runs[0]
-				if k.also == dotsToo {
-					run = &runs[1]
-				}
-				if from < run.from || from >= run.to {
-					for to < len(s) && (tokenByte(s[to]) || strings.IndexByte(k.also, s[to]) >= 0) {
-						to++
-					}
-					run.from, run.to = from, to
-				}
-				if to = run.to; to-from > longestInParts {
-					continue
-				}
+			if to := keys.at(s, i, &runs); to > 0 {
+				found = append(found, span{i, to, "API_KEY", ByRule, 0, false, knownByUnknown, ""})
+				i = to
+				continue
 			}
-			for to > from && s[to-1] == '.' { // a sentence's, not the key's
-				to--
-			}
-			if k.rest(s[from:to]) {
-				i = take(i, to, "API_KEY")
-				continue words
-			}
+		}
+		for i+1 < len(s) && tokenBytes[s[i+1]] { // no other word starts in it
+			i++
 		}
 	}
 	return found
+}
+
+// next is the first stretch of s[from:] that a key can start in: of no fewer
+// than leastKey of chars; len(s) twice for none.
+func (keys *vendorHeads) next(s string, from int) (int, int) {
+	for from+leastKey <= len(s) {
+		at := from + leastKey - 1
+		for at >= from && keys.chars[s[at]] {
+			at--
+		}
+		if at >= from { // nothing that long starts up to it
+			from = at + 1
+			continue
+		}
+		to := from + leastKey
+		for to < len(s) && keys.chars[s[to]] {
+			to++
+		}
+		return from, to
+	}
+	return len(s), len(s)
+}
+
+// issuedKey is how long the key s begins with is, and its kind, for the keys
+// without a head of a vendor's own; 0 for none.
+func issuedKey(s string) (int, string) {
+	if s[0] <= '9' {
+		if n := telegramToken(s); n > 0 {
+			return n, "TOKEN"
+		}
+	}
+	if len(s) > 32 && s[32] == '.' {
+		if n := zhipuKey(s); n > 0 {
+			return n, "API_KEY"
+		}
+	}
+	switch s[0] {
+	case 'M', 'N', 'O':
+		return discordToken(s), "TOKEN"
+	case 'L':
+		return privateKeyInBase64(s), "PRIVATE_KEY"
+	}
+	return 0, ""
+}
+
+// at is the end of the vendor's key that starts at s[i], a letter or a digit;
+// 0 for none.
+func (keys *vendorHeads) at(s string, i int, runs *[2]struct{ from, to int }) int {
+	c := s[i]
+	// most words are told from every head by their second letter
+	if i+1 == len(s) || keys.second[c]>>(s[i+1]&63)&1 == 0 {
+		return 0
+	}
+	for j := range keys.by[c] {
+		k := &keys.by[c][j]
+		if !strings.HasPrefix(s[i:], k.head) {
+			continue
+		}
+		from := i + len(k.head)
+		to := from
+		if k.also == "" {
+			for to < len(s) && tokenByte(s[to]) {
+				to++
+			}
+		} else {
+			// a word begins at each / or . inside such a run, and a head
+			// can be at each: the run's end is looked for once
+			run := &runs[0]
+			if k.also == dotsToo {
+				run = &runs[1]
+			}
+			if from < run.from || from >= run.to {
+				for to < len(s) && (tokenByte(s[to]) || strings.IndexByte(k.also, s[to]) >= 0) {
+					to++
+				}
+				run.from, run.to = from, to
+			}
+			if to = run.to; to-from > longestInParts {
+				continue
+			}
+		}
+		for to > from && s[to-1] == '.' { // a sentence's, not the key's
+			to--
+		}
+		if k.rest(s[from:to]) {
+			return to
+		}
+	}
+	return 0
 }
 
 // telegramToken is how long the bot token s begins with is, 0 for none:

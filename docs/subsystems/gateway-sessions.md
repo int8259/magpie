@@ -973,6 +973,31 @@ Implementation: [`internal/usage/gateway_sessions.go`](../../internal/usage/gate
 
 ## Which agents' sessions magpie reads
 
+TeleAgent's native reader discovers `users/*/teleagent.db` under its data
+folder without opening a database for discovery. Each account is a separate
+WAL store. A canonical database-path hash namespaces every public session ID,
+so equal raw IDs in two accounts cannot merge their roots, usage or transcripts;
+the raw ID remains the store query key. Message rows inject their database ID
+into the OpenCode-shaped JSON before parsing, because TeleAgent's message and
+part documents do not carry it themselves. The reader reuses OpenCode's v1
+aggregation and transcript decoding, including text, reasoning and tool parts.
+Rows are read-only: there is no Resume, Delete or direct use of TeleAgent's FTS.
+
+A store revision covers the database and its WAL. A per-session fingerprint
+covers the whole session row and, for its messages and parts, how many there
+are, their `time_updated` and the size of their documents. The documents are
+not read for it, since the database changes with every step of a running
+session; a document rewritten at the same length with its `time_updated` left
+as it was goes unnoticed, as in the OpenCode reader. An unchanged session is
+not parsed again when another one changes. The same fingerprint participates in the search index signature, so
+new WAL text is indexed and replaced text does not remain searchable. All reads
+use the ordinary `teleagent` consent gate. Verification:
+`TestTeleAgentAccountsTranscriptAndSearch`,
+`TestTeleAgentWALRewriteParsesOnlyItsSession`,
+`TestTeleAgentPermissionClosedOpensNoDatabase` and
+`TestTeleAgentSearchIndexSeesWALRewrite` in
+[`teleagent_test.go`](../../internal/sessions/teleagent_test.go).
+
 An agent's own session files are read only when the user allows that
 agent (RustCats on X: a new install showed every agent's history before
 anyone agreed). `sessions.Reads(agent)` in
@@ -1753,7 +1778,10 @@ Discord); `said-v3.db` said which session has the words but not where in
 it, so a search read the whole file of each, 11 GB of one, and it held the
 base64 of the pictures a Codex tool answered with (18 GB of an 18,181
 session history's words, 80 MB without). They are deleted when
-`said-v4.db` is opened (`saidOld`) and the new one is made again. It is made the first
+`said-v4.db` is opened (`saidOld`) and the new one is made again. The file
+is made 0600 before SQLite opens it (`sqlitedb.KeepPrivate`), so its `-wal`
+and `-shm`, which take its mode, are the user's alone too; so is an
+artifact's `data.db`. It is made the first
 time a search asks, in the background, the newest sessions first, from the
 sessions `sessions.json` already lists (`saidSessions`), and brought up to
 date by the next search more than 10 s on (`saidStale`): a Claude Code or

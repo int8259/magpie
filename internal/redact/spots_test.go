@@ -157,7 +157,7 @@ func TestSpotsMoveOn(t *testing.T) {
 }
 
 // The words the rules ask for are had by a text or not the same whether each
-// is looked for in it or its pairs of bytes are asked first.
+// is looked for in it or all are met in one reading.
 func TestTextWordsMissNone(t *testing.T) {
 	had, not := 0, 0
 	for _, s := range spotTexts(t)[:12_000] {
@@ -169,9 +169,9 @@ func TestTextWordsMissNone(t *testing.T) {
 			if w.any(r.markers) != any || w.anyFold(r.fold) != fold {
 				t.Fatalf("rule %d %s of %.200q: %v and %v, want %v and %v", i, r.kind, s, !any, !fold, any, fold)
 			}
-			// a word that isn't ASCII, as it is written too
-			if as := containsAny(s, r.fold); w.any(r.fold) != as {
-				t.Fatalf("rule %d %s of %.200q: %v as written, want %v", i, r.kind, s, !as, as)
+			of := slices.DeleteFunc(slices.Clone(r.fold), func(x string) bool { return !strings.Contains(lower, x) })
+			if got := w.ofFold(r.fold); !slices.Equal(got, of) {
+				t.Fatalf("rule %d %s of %.200q has %q, want %q", i, r.kind, s, got, of)
 			}
 			if any || fold {
 				had++

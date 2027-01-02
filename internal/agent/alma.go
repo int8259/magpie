@@ -31,17 +31,20 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	syncatomic "sync/atomic"
 	"testing"
 	"time"
 
@@ -60,9 +63,30 @@ var almaAPI = func() string {
 	return "http://localhost:23001"
 }()
 
-// almaClient gives up quickly: a local app that doesn't answer at once isn't
-// running, or is stuck.
+// almaClient gives up quickly on a local app that doesn't answer: for a
+// look, which the Agents page takes at every poll.
 var almaClient = &http.Client{Timeout: 1500 * time.Millisecond, Transport: liveTransport(nil)}
+
+// almaChangeClient waits longer, for a change and what it reads first. Alma
+// lists its providers once it has its plugins' models and models.dev's:
+// before Alma 0.4.3279, one that had never stored models.dev's catalog and
+// couldn't reach it took ten seconds over a list for as long as it was
+// trying the download (#6091). An Alma that isn't running turns the
+// connection away long before this.
+var almaChangeClient = &http.Client{Timeout: 15 * time.Second, Transport: liveTransport(nil)}
+
+// almaSlow is an Alma that took the connection and didn't answer in time:
+// it runs, so it is never errAlmaDown.
+type almaSlow struct {
+	what  string // the method and path asked
+	after time.Duration
+}
+
+func (e almaSlow) Error() string {
+	return fmt.Sprintf("Alma is open but didn't answer within %s (%s) — try again in a moment", e.after, e.what)
+}
+
+func (e almaSlow) Unwrap() error { return context.DeadlineExceeded }
 
 // errAlmaDown is Alma not answering.
 var errAlmaDown = errors.New("Alma isn't running — open Alma and try again")
@@ -305,8 +329,9 @@ func almaSend(method, path string, body any, recent bool) ([]byte, error) {
 	return almaHere.send(method, path, body, recent)
 }
 
-// send is one request to the side's Alma, its reply's body; s.down when
-// it doesn't answer.
+// send is one request to the side's Alma: s.down when it isn't running,
+// almaSlow when it runs and doesn't answer in time. recent is a look: it
+// waits less, and may be answered with what Alma said before.
 func (s *almaSide) send(method, path string, body any, recent bool) ([]byte, error) {
 	api := s.api(recent && method == "GET")
 	if api == "" {
@@ -317,7 +342,14 @@ func (s *almaSide) send(method, path string, body any, recent bool) ([]byte, err
 	key := s.id + " " + api + path
 	almaRead.Lock()
 	if method != "GET" {
-		almaRead.at, almaRead.body = nil, nil
+		for k := range almaRead.at {
+			// the settings say nothing of the providers, whose list a
+			// slow Alma takes its time over: it stands after a pick
+			if path != "/api/settings" || strings.HasSuffix(k, path) {
+				delete(almaRead.at, k)
+				delete(almaRead.body, k)
+			}
+		}
 		almaRead.gen++
 	} else if at, ok := almaRead.at[key]; ok && recent && time.Since(at) < almaReadFor {
 		b := almaRead.body[key]
@@ -345,12 +377,41 @@ func (s *almaSide) send(method, path string, body any, recent bool) ([]byte, err
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := almaClient.Do(req)
+	client := almaChangeClient
+	if recent {
+		client = almaClient
+	}
+	// Whether anything took the connection tells a slow Alma from none:
+	// Windows tries a port nobody listens on for about two seconds, longer
+	// than a look waits, so that runs out of time too.
+	var reached syncatomic.Bool
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { reached.Store(true) }}))
+	resp, err := client.Do(req)
+	var b []byte
+	if err == nil {
+		defer resp.Body.Close()
+		b, err = readAlmaBody(resp, prev)
+	}
 	if err != nil {
+		if reached.Load() && errors.Is(err, context.DeadlineExceeded) {
+			if recent && len(prev) > 0 {
+				// Alma is busy: what it said last stands, and is not asked
+				// for again at once by the page's other looks
+				almaRead.Lock()
+				if almaRead.gen == gen && almaRead.at != nil {
+					almaRead.at[key] = time.Now()
+				}
+				almaRead.Unlock()
+				return prev, nil
+			}
+			return nil, almaSlow{method + " " + path, client.Timeout}
+		}
+		if resp != nil {
+			return nil, fmt.Errorf("Alma: %s %s: its answer broke off", method, path)
+		}
 		return nil, s.down
 	}
-	defer resp.Body.Close()
-	b := almaBodyAgain(resp, prev)
 	if resp.StatusCode/100 != 2 {
 		msg := strings.TrimSpace(string(b))
 		var e struct {
@@ -360,6 +421,11 @@ func (s *almaSide) send(method, path string, body any, recent bool) ([]byte, err
 			msg = e.Error
 		}
 		return nil, fmt.Errorf("Alma: %s %s: %d %s", method, path, resp.StatusCode, msg)
+	}
+	if method == "GET" && len(bytes.TrimSpace(b)) == 0 {
+		// read as no providers, or as settings with nothing in them, it
+		// would be written back so
+		return nil, fmt.Errorf("Alma: %s %s: an empty answer", method, path)
 	}
 	if method == "GET" {
 		almaRead.Lock()
@@ -374,33 +440,32 @@ func (s *almaSide) send(method, path string, body any, recent bool) ([]byte, err
 	return b, nil
 }
 
-// almaBody is an answer's body, up to 16 MB, read into one buffer of the
-// length Alma says it is: io.ReadAll grew its buffer a dozen times over
-// for the 311 KB of providers, and copied it at each.
-func almaBody(resp *http.Response) []byte {
-	r := io.LimitReader(resp.Body, 16<<20)
-	if n := resp.ContentLength; n > 0 && n <= 16<<20 {
-		b := make([]byte, n)
-		got, _ := io.ReadFull(r, b)
-		return b[:got]
-	}
-	b, _ := io.ReadAll(r)
+func almaBody(resp *http.Response) []byte { return almaBodyAgain(resp, nil) }
+
+func almaBodyAgain(resp *http.Response, prev []byte) []byte {
+	b, _ := readAlmaBody(resp, prev)
 	return b
 }
 
-// almaBodyAgain is almaBody of the answer to a GET Alma last answered
+// readAlmaBody reads up to 16 MB of an answer to a GET Alma last answered
 // with prev: while what comes is prev's bytes it is only compared, a chunk
 // at a time, and prev itself is the answer. The Agents page asks for
 // Alma's providers past almaReadFor at each poll, and each answer, the
 // same 227 KB as the last on a live magpie, was read into a buffer of its
 // own: 2.6 MB in two minutes, the most any one read allocated. prev is
 // shared and only read; where the answer differs from it, it is read into
-// a buffer of its own from there, as almaBody does.
-func almaBodyAgain(resp *http.Response, prev []byte) []byte {
-	if len(prev) == 0 || (resp.ContentLength >= 0 && resp.ContentLength != int64(len(prev))) {
-		return almaBody(resp)
-	}
+// a buffer of its own from there.
+func readAlmaBody(resp *http.Response, prev []byte) ([]byte, error) {
 	r := io.LimitReader(resp.Body, 16<<20)
+	if len(prev) == 0 || (resp.ContentLength >= 0 && resp.ContentLength != int64(len(prev))) {
+		// Read straight into a buffer of the length Alma says it is.
+		if n := resp.ContentLength; n > 0 && n <= 16<<20 {
+			b := make([]byte, n)
+			got, err := io.ReadFull(r, b)
+			return b[:got], err
+		}
+		return io.ReadAll(r)
+	}
 	cp := almaChunks.Get().(*[32 << 10]byte)
 	defer almaChunks.Put(cp)
 	same := 0
@@ -411,17 +476,21 @@ func almaBodyAgain(resp *http.Response, prev []byte) []byte {
 			b := make([]byte, 0, max(resp.ContentLength, int64(same+n)))
 			buf := bytes.NewBuffer(append(append(b, prev[:same]...), cp[:n]...))
 			if err == nil {
-				buf.ReadFrom(r)
+				_, err = buf.ReadFrom(r)
+			} else if err == io.EOF {
+				err = nil
 			}
-			return buf.Bytes()
+			return buf.Bytes(), err
 		}
 		same += n
 		if err != nil {
-			if same == len(prev) {
-				return prev
+			if err == io.EOF {
+				err = nil
 			}
-			// cut short: what came, as almaBody gives it
-			return prev[:same:same]
+			if same == len(prev) {
+				return prev, err
+			}
+			return prev[:same:same], err
 		}
 	}
 }
@@ -1289,12 +1358,31 @@ func (s *almaSide) set(v string) (err error) {
 		if err := s.setDefault(id + ":" + ref); err != nil {
 			return err
 		}
-		return s.setImage(id, true)
+		if err := s.setImage(id, true); err != nil {
+			return err
+		}
+		s.reread()
+		return nil
 	}
 	if _, _, ok := strings.Cut(v, ":"); !ok {
 		return fmt.Errorf("expected providerId:model or magpie/<model>, got %q", v)
 	}
-	return s.setDefault(v)
+	if err := s.setDefault(v); err != nil {
+		return err
+	}
+	s.reread()
+	return nil
+}
+
+// reread asks for the settings and the providers again after a change, which
+// forgot them, and waits as a change does. Apply looks at both next to
+// record the pick, and a look, which waits less, would miss a slow Alma's.
+// The change is made either way.
+func (s *almaSide) reread() {
+	_, _ = s.settingsOf(false)
+	if _, err := s.providersSeen(); err != nil {
+		_, _ = s.providers()
+	}
 }
 
 // own lists the models Alma reaches through its other providers.
@@ -1416,7 +1504,7 @@ func almaAgent(s *almaSide, dir string, there func() bool) *Agent {
 			}
 			ps, err := s.providers()
 			if err != nil {
-				return nil // not running: nothing to keep current
+				return nil // not running, or too busy: kept current the next time
 			}
 			if stashShared()[s.skey(almaTakeOut)] != "" {
 				// turned off while Alma was gone, and here again

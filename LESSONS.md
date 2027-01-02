@@ -1078,6 +1078,25 @@ skipped.**
   the project's minimums (testenv.MinBun, go.mod's go line).
 - Seen 1× (2027-01-01).
 
+**A new test is run by the runner CI runs it with, at that runner's
+defaults.**
+- e4134bcd7 (plugins, 01-02) added "a browser that will not leave is
+  killed", which takes over five seconds by design: the guard gives a
+  browser five after SIGINT. It had no timeout of its own, and CI runs
+  scripts/ under `bun test`, whose default is 5 s (`node --test` has
+  none). d2af71861's body named the red ("bun test 1.4.5 stops it at
+  5") and shipped past it unfiled. The test job gates dist and npm, so
+  publish runs 53244551283 and 53244945197 stopped at that one test,
+  and trae 0.2.126, inkstone, meoo and the guard's other bumps reached
+  neither npm nor dist until f86245c90 (#3242) gave it 60 s.
+- A fix outside packages/*/package.json doesn't start publish.yml. What
+  it held back goes out only with `gh workflow run publish.yml`
+  (53246161242 put all ten bumped plugins on dist and trae 0.2.126 on
+  npm).
+- Time a new test that waits, and give it a timeout past its own waits
+  when that is longer than the runner's default.
+- Seen 1× (2027-01-02).
+
 ## Concurrency and tests
 
 **A check that reads a value and then how much of the work that value
@@ -1329,6 +1348,14 @@ Two habits from them:
   margin over a 3s hook meant to show two accounts listed side by side
   (#8420); 8df38f7ee has the hooks wait for each other and write down
   whether they met, red with the listing made serial by hand.
+- 01-02: TestCleanVersionWhileNPMIsSilent (12-24) checked that npm was
+  asked for the version, but the ask goes out on its own goroutine and
+  is cancelled once the install returns, and the test's grace was 10ms.
+  On macOS CI at 288191aabd the branch's tarball came first and the ask
+  was never sent (job 164865977886). A 100ms sleep before the ask made
+  it red 3 of 3 with CI's message; 1785cae515 holds the tarball until
+  the fake npm has the ask. A check on what a goroutine does waits until
+  it has done it, not until the call that started it returns.
 
 **What a started process's reader goes by is set before the process
 starts, not after the call that started it returns.**
@@ -2150,7 +2177,17 @@ names every file and owns none.
   gateway's tests without it.
 - "Known" cites the issue that knows it. A red with no issue gets one,
   with its output and the host's environment, in the same commit.
-- Seen 1× (2027-01-01).
+- 01-02: 64fb5c0973 (#12126) ran `go test ./...` on its author's Mac and
+  left four reds "as red on the untouched base here", each with a guess
+  or nothing: TestPiInstallersFoundOffPath ("this Mac has a pi"),
+  TestAppUpdateTakesThePatch ("this Mac's files carry attributes"),
+  TestEveryAgentFollowsContextCap and TestSkydiveWindowGround. None has
+  an issue. At a736d4ea41 the first three pass on mote, and so does the
+  pi test with BUN_INSTALL, PNPM_HOME, VOLTA_HOME, the npm prefix or
+  MISE_DATA_DIR pointing at a pi. A test that goes red only on one
+  machine reads something of that machine's; its output was on that
+  machine alone, and now nobody can find it.
+- Seen 2× (2027-01-01, 2027-01-02).
 
 **An issue number or a URL a command prints is read back before
 anything cites it.**

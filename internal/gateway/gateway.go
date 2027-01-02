@@ -4851,6 +4851,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	spread := spreadsSessions(mode, p.Routing)
 	leadScope := scope // where the lead of a subagent is kept
 	if isGroup {
+		// a rule naming a group in g has its shared models homed there
+		// before planning, so the named group's own routing (pace, rotate,
+		// weighted, ordered…) weighs all of its members together (#12115)
+		ms, _ = homedForRule(hit, ms)
 		// a routing group: every member's keys or accounts weighed together
 		cands, pl = planGroupFor(g, ms, from, planned{size: len(body)})
 		group = groupRef(g, ms)
@@ -5142,7 +5146,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	// by another.
 	// (affineAt moves none of them where they are: it answers with a list
 	// of its own, or this one as it came)
-	look := &nestedLook{at: ruleAt, req: ruleReq, agent: ruleAgent, ask: ask, seen: hit != nil && !hit.Waits, sends: sends}
+	look := &nestedLook{at: ruleAt, req: ruleReq, from: from, agent: ruleAgent, ask: ask, seen: hit != nil && !hit.Waits, sends: sends}
 	if hit != nil {
 		look.picked = hit.Pick
 	}
@@ -5169,6 +5173,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	}
 	if cands, pl = look.whereItIs(scope, stickAt, mode, r, plain, hit, ms, cands, pl); len(cands) < before {
 		ms, reserved, _ = sends.left(whole)
+		ms, _ = homedForRule(hit, ms)
 		if len(cands) == 0 {
 			onlyByRule(nil)
 			return
@@ -8987,7 +8992,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 					told += ". " + xaiHeldNote(m, whole, now)
 				}
 			}
-			failTo(w, kept, from, refusedStatus, told)
+			status := refusedStatus
+			if strings.HasPrefix(hw.failMsg, heldNote) {
+				// the plugin's own 451, which a magpie that asked this one
+				// takes to its next member, as this one did
+				status = http.StatusUnavailableForLegalReasons
+			}
+			failTo(w, kept, from, status, told)
 		} else if hw.turnedAway && hw.failed() {
 			// nobody is left to answer what Antigravity turned away: the
 			// agent is told why, at a status it doesn't retry, not the 429
@@ -9327,11 +9338,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 }
 
 // refusedError is what the agent is told of a refusal by the vendor's
-// safety filter, with nothing said before it (#248), or of one xAI gave no
-// such reason for (convRefused).
+// safety filter, with nothing said before it (#248), of one xAI gave no
+// such reason for (convRefused), or of a conversation the provider's
+// plugin holds back (heldNote).
 func refusedError(p provider.Provider, model, why string) string {
 	if why, ok := strings.CutPrefix(why, convRefused); ok {
 		return fmt.Sprintf("xAI refused this conversation (%s) via %s", why, p.Name)
+	}
+	if why, ok := strings.CutPrefix(why, heldNote); ok {
+		return fmt.Sprintf("%s: %s", p.Name, why)
 	}
 	return fmt.Sprintf("%s refused this request (%s) via %s", model, why, p.Name)
 }
