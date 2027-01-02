@@ -251,7 +251,7 @@ const (
 	digits  = "0123456789"
 )
 
-var rules = append([]rule{
+var rules = slices.Concat([]rule{
 	{kind: "PRIVATE_KEY", re: lazyre.New(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]+?-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----`), markers: []string{"PRIVATE KEY"}},
 	{kind: "API_KEY", re: lazyre.New(`sk-(?:ant-|proj-|or-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}`), markers: []string{"sk-"}, bound: tokenCh, ok: notASlug},
 	// a gateway's or a relay's own: oc_sk_…, or_sk_… (#195)
@@ -323,6 +323,9 @@ var rules = append([]rule{
 	// upper-case ones of those away too).
 	{kind: "SECRET", re: lazyre.New(`(?:^|[^A-Za-z0-9_.-])[A-Za-z0-9_.-]*_(?:KEY|PASS)` + quote + `[ \t]*[:=][ \t]*` + quote + `(` + secretCh + `{8,})`),
 		markers: []string{"_KEY", "_PASS"}, spots: fieldSpots(8, envNamed), ok: secretValue, at: namedSecretAt, field: true},
+	// a password's name alone says what a value of any make is: digits only,
+	// six characters, pwd= in a connection string (passwordfield.go)
+	passwordField,
 	// an Authorization or Cookie header's value is a secret whatever it
 	// looks like: an opaque bearer token, a session value (#2946). The
 	// header is written at a line's start, as an HTTP dump has it, or
@@ -367,9 +370,9 @@ var rules = append([]rule{
 
 	{kind: "EMAIL", re: lazyre.New(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`), markers: []string{"@"}, spots: emailSpots, bound: alnum + "_%+-", ok: realEmail, at: emailAt, cat: catPersonal},
 	{kind: "ID_CARD", re: lazyre.New(`[1-9]\d{5}(?:18|19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]`), bound: alnum, spots: runsOf(inID, 18, digitRun(17)), ok: chineseID, at: orderIDAt, cat: catPersonal},
-	{kind: "PHONE", re: lazyre.New(`(?:\+?86[- ]?)?1[3-9]\d{9}`), bound: alnum, spots: runsOf(inPhone, 11, digitRun(11)), at: phoneAt, cat: catPersonal},
+	{kind: "PHONE", re: lazyre.New(`(?:(?:\+|00)?86[- ]?)?1[3-9]\d{9}`), bound: alnum, spots: runsOf(inPhone, 11, digitRun(11)), at: phoneAt, cat: catPersonal},
 	{kind: "BANK_CARD", re: lazyre.New(`[3-6]\d{3}(?:[ -]?\d{4}){2,3}(?:[ -]?\d{1,3})?`), bound: alnum, spots: runsOf(inCard, 12, spacedDigits(12)), ok: luhn, at: orderIDAt, cat: catPersonal},
-}, slices.Concat(moreRules, cryptoRules, hookRules, keyFormRules)...)
+}, moreRules, cryptoRules, hookRules, keyFormRules, authRules, ownedKeyRules, cookieRules, phoneFormRules)
 
 // The rules below have no word to look for, so each ran its pattern
 // over every text a request has: on a Claude Code turn, 1,307 strings too

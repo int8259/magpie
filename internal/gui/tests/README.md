@@ -1050,7 +1050,7 @@ while one npm said it doesn't have still reads Coming soon. Every
 language, Chromium and WebKit, wide and narrow, with the API faked.
 
 `plugins-more-discover.test.cjs` checks that the add sheet's "More in
-Plugins" row and its "look for a plugin" link open Plugins on Discover,
+Plugins" row and a search's "Search Plugins for" row open Plugins on Discover,
 after Built-in or Installed was the tab open last (outloudvi on Discord).
 From the tray panel they ask the window for Plugins with what was looked
 for (`window/main?view=plugins&q=`), and the window opened at the address
@@ -1974,6 +1974,13 @@ and it goes when nothing matches, while selecting, with the sheet open and
 with no provider added. Every language, at 1280px, 900px and 420px, in
 Chromium and WebKit; `MAGPIE_ASSETS` selects older assets to see it fail,
 `BROWSER` narrows a run.
+
+`plugins-ask.test.cjs` checks that a search of the Providers page ends in a
+row to Plugins on the same words, under the list and its catalog and last in
+the add sheet, whatever was found; that it is the only way there, keeps the
+focus over a redraw, cuts a long name short, and isn't there with nothing
+searched for or while selecting. Every language, Chromium and WebKit, at
+1280, 900 and 420px, with the API faked. `SHOTS` keeps screenshots.
 
 `add-below-fold.test.cjs` checks that the catalog under the list folds by its
 head: open at first, only what comes after the partners folded, the choice
@@ -4645,6 +4652,17 @@ the head, its Done clear; back at the top `.stuck` clears. Every language
 at 1100px and 420px (the head's two rows) on Chromium and WebKit;
 `MAGPIE_ASSETS` selects older assets to see it fail, `BROWSER`, `LANGS` and
 `WIDTHS` narrow a run.
+
+`held-head-ring.test.cjs` checks that a page's head held at the top while
+the page scrolls keeps the whole focus ring of each control in it (the
+owner: the Providers search's was cut at its top). Each head is wheeled to
+where it is held and every control in it that draws a ring is focused and
+measured against the view's edge: the Agents, Settings, groups, Library and
+Plugins toolbars with the tabs across the top, and the Providers list's, the
+add sheet's, the gallery's and an open masked request's in both layouts. At
+1100px and 420px on Chromium and WebKit. `focus-ring-room.test.cjs` reads
+every page unscrolled. `MAGPIE_ASSETS` selects older assets to see it fail,
+`BROWSER` narrows a run, `RING_SHOTS` is a folder for pictures.
 
 `plugin-check.test.cjs` checks the skill check on the Plugins page (gandli
 on X). On Installed, a plugin whose package warns has the check's tag on

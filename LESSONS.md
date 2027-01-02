@@ -1243,8 +1243,9 @@ it lands.**
   channel closed at zero.
 - Seen 1× (2026-12-11).
 
-**A test made heavy to reach a limit is timed under -race, against the
-race step's 8 minutes, before it lands.**
+**A test that runs differently under -race is run under -race before
+it lands: one made heavy is timed against the race step's 8 minutes,
+and one that shrinks its input under raceOn still meets its floors.**
 - 2ce773d823 (12-31) gave each of TestDeepVendorReply's 120 cases a
   million levels of JSON. Its record ran them on macOS without -race.
   CI's race step runs internal/gateway in chunks with
@@ -1256,7 +1257,15 @@ race step's 8 minutes, before it lands.**
   out isn't a race. Size such a test to what proves the limit, or skip
   it under -race when its guarantee isn't about races, and time it with
   `go test -race -run` before pushing.
-- Seen 1× (2026-12-31).
+- d81eb8f53a (01-02, v0.1.8274) added the `https://<token>@host` rule
+  and left its matches to TestSpotsFindWhatTheTextHas's random texts:
+  150,000 of them without -race, 10,000 with it (`if raceOn`). Its
+  record ran internal/redact whole on macOS without -race. The seed is
+  fixed, so ubuntu's race job was red on every run with "rule 99 TOKEN:
+  only 6 matches looked at" (run 53285271144) until 8d949deda0 gave the
+  rule texts of its own. A rule added where a test counts matches gets
+  its own texts, not the random ones.
+- Seen 2× (2026-12-31, 2027-01-02).
 
 **A goroutine that outlives its request takes the swappable values it
 reads when it starts.**
@@ -2690,6 +2699,17 @@ standards since 10-18, widened to a worktree and its logs. See
   not finished at push", the third day (12-02, 12-04) a run left for
   after the push wrote no result anywhere. A new lesson is first
   checked against this list: the 12-02 entry restated this rule.
+  On 01-02 three security fixes, two marked Urgent, were pushed and
+  tagged with their own package "still going": a6fc2dade7
+  (internal/gateway), 2450dfc9f9 (internal/agent, library, provider)
+  and df0faa27b3 (internal/agent, v0.1.8267).
+  df0faa27b3 quoted the key in every launch line and ran the launch,
+  agy, Cursor and key tests by name. TestWSLAgyPick, in the same
+  package, pinned the unquoted line and was red on main until
+  931db161e4, when the author's whole run ended. An Urgent trailer
+  doesn't make a package's run optional: it is minutes, and a test
+  named for another thing (TestWSL*) that pins the changed text is
+  found by grepping the tests for that text, not by its name.
 - **One full suite runs on a machine at a time** (10-16, 10-17, 11-16).
   On 11-16 64c426158 ran the GUI suite on mica beside another session's
   full suite, was pushed with it still running, and named its 90 reds by
@@ -2942,7 +2962,12 @@ each one.
       before the push, again after a rebase (92e760f3d, 5a0e0378c);
     - GUI files picked by grepping the tests for the selectors and
       words the change touches, not by file name; a layout change runs
-      every file of its page (2bb201162, 57246b381);
+      every file of its page (2bb201162, 57246b381). A control taken
+      out is grepped for by each thing a test finds it by: 2108baf380
+      (01-02) took the add sheet's "More in Plugins" tile out of a
+      search and mended the three files that name `.more-plugins`,
+      while plugin-pick-sub found it as `.tile[data-pick="plugins"]`
+      and was red in 22 tests until 3df3d7c1ef;
     - a new API the page calls: menu-scroll.test.cjs, whose fixture
       throws on any path it doesn't list, and every test that counts
       the page's requests. 95c893afd's /api/groups/savings left

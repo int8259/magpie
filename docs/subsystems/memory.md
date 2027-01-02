@@ -75,7 +75,10 @@ A new memory given no scope goes where `DefaultScope` says: everywhere for
 and everywhere when there is none (`TestDefaultScopeByKind`). `memory_save`
 (where a save naming no kind holds everywhere), memdistill (a finding that
 says neither global nor project, `TestUnsaidScopeFollowsKind`) and the
-Memory tab's Add all default this way (nonamelane, #8188).
+Memory tab's Add all default this way (nonamelane, #8188). A memdistill
+finding that says scope `project` when the conversation has no project
+folder is left out, never saved as everyone's
+(`TestExplicitProjectWithoutFolderIsDropped`, #10450).
 `Forget` archives; `Remove` deletes.
 
 ## Runtime paths
@@ -430,15 +433,40 @@ further (`State.Since`), unless a range is picked.
   written now reads in an older build (`TestOldStateReadsBothWays`); a
   cursor from before the 8-part hash doesn't match, and its conversation
   is read whole once.
+- What the user deletes or archives on the Memory page is noted as thrown
+  away wherever it came from: distilled, saved by an agent, written by
+  hand or imported (`memory.dismiss`, #10452,
+  `TestThrownAwayByTheUserIsNotedWhoeverSavedIt`). One of everyone's, and
+  a distilled one of a project, goes in `dismissed` and holds everywhere.
+  A project's that wasn't distilled goes only in that project's
+  `dismissedScoped`, so clearing one project leaves another's findings
+  alone, and, as no sync carries it, another computer may still find it
+  (`TestDeletedNotProposedAgainWhoeverSavedIt`). An agent's
+  `memory_forget` notes nothing, and neither does the expiry of one that
+  wasn't distilled. Only the distilling is held back: the user or an
+  agent may save the same text again. Memories deleted before #10452 that
+  weren't distilled were never noted.
+- What is noted has each key and password taken out first
+  (`memory.thrown`, `redact.Scrub`): deleting the memory is how the user
+  gets rid of one, and `dismissed` is synced
+  (`TestThrownAwaySecretIsNotKept`). A text noted by an earlier build stays
+  on disk as it was: taking it out of one computer's list would have the
+  next sync bring it back.
 - The request lists the newest 40 memories the user threw away that are
   everyone's or the conversation's project's (`memory.DismissedFor`, kept
   by scope in `dismissedScoped`, 200 a scope, this computer's alone: a
   sync carries `dismissed` only), newest first, within 3000 characters,
   and the instructions leave out what is in "Rejected" in any words
-  (`TestRequestNamesRejected`). Another project's are never shown to the
+  (`TestRequestNamesRejected`). They are kept in lower case, where the
+  gateway's masking would know neither the user's words and rules nor a
+  key told by its capitals, so one that holds a secret, personal data or
+  what the user has masked, in any case, isn't listed and the next takes
+  its place (`redact.HoldsAnyCase`, `TestRejectedWithSecretsNotSent`);
+  none is while settings.json can't be read. Another project's are never shown to the
   model (`TestRejectedOfAnotherProjectNotSent`,
-  `TestDismissedForKeepsProjectsApart`). A proposal alike one of any
-  scope (`memory.Dismissed`; letters and digits, rune pairs' Jaccard of
+  `TestDismissedForKeepsProjectsApart`). A proposal alike one in
+  `memory.Dismissed`, whatever its scope, or in the conversation's own
+  `memory.DismissedFor` (`thrownAway`; letters and digits, rune pairs' Jaccard of
   0.6 or more, `dismissedSimThreshold`, each 8 or more long) isn't saved
   and is counted in `State.Skipped`, unless the two differ in how often
   they say no, in their numbers, or in the side of a pair of opposites
@@ -609,6 +637,21 @@ further (`State.Since`), unless a range is picked.
   again (`memory.Dismissed`, `TestDeletedNotProposedAgain`). The
   instructions ask to keep the user's hedging ("for now", "maybe", "I
   think") instead of making a firm rule of a tentative remark.
+- What the user allowed for one time alone is not how they want it always
+  (#10451): "仅这次允许发出样稿，以后每次发送仍需我确认" gave the quote
+  "允许发出样稿", their own words, and a memory that they let drafts go
+  out. Two of those from two projects confirmed each other into use. So
+  `said` sets apart the clauses that say they hold once (`onceIn`:
+  仅这次, 仅此一次, 下不为例, "just this once", "only this time"; a
+  marker standing alone is about the clause before it in its sentence,
+  the next when it opens it, or the sentence before when it is one of
+  its own), and a proposal whose quote is only
+  there is dropped (`words.onceOnly`), so it is no source for a
+  confirmation either. "这次" alone is no such marker, nor is
+  "不仅这次", and a quote the user also wrote outside the clause, or that
+  runs past it, is kept (`TestOneTimePermissionIsNotKept`,
+  `TestTwoOneTimePermissionsAreNoStandingOne`). A one-time wish worded
+  otherwise is left to the instructions, which ask for the same.
 - A turn a program wrote is not the user's (#9006, ApocalypseYun:
   automation platforms' prompts became the user's profile and global
   facts). The agent's own file says what wrote each user turn
@@ -951,7 +994,8 @@ computer's memory over the other's.
 [sync.go](../../internal/memory/sync.go) owns it.
 
 - What goes (`memory.Bundle`, `Collect`): the memories in every state, the
-  projects, the dismissed distilled texts, the suggestions turned down and
+  projects, the dismissed texts (not `dismissedScoped`), the suggestions
+  turned down and
   the deletions. The digest published into the agents' instructions and the
   vectors (memembed) are this computer's own and are made again after a
   change. Memory that can't be read stops the backup or sync instead

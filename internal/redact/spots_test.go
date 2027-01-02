@@ -62,6 +62,23 @@ func spotTexts(t *testing.T) []string {
 			}
 		}
 	}
+	// keys by what they are for, and a cloud account's two
+	for _, name := range []string{"AK", "sk", "Sk", "task", "encryption_key", "masterKey", "SIGNING-KEY", "task_key", "jwt_\u212aey", "sort_key"} {
+		for _, mid := range []string{"=", ": ", `": "`, `\": \"`, " = '", ":\n", "\t=\t"} {
+			for _, value := range []string{"Zq8vR2mT6wLpX4nB", "Zq8vR2mT6wLpX4n", "abcdefgh sk=Zq8vR2mT6wLpX4nB9s"} {
+				one := name + mid + value
+				texts = append(texts, one, "x"+one, `{"`+one+`", `+one, one+"\n"+one)
+			}
+		}
+	}
+	// a token alone before a URL's host, a letter short of one, and a sign-in
+	// with a name: the pieces below seldom make one
+	for _, scheme := range []string{"https://", "http://", "HTTPS://", "xhttp://", "ftp://", "s://", "://"} {
+		for _, user := range []string{"Zq8vR2mT6wLpX4nB", "Zq8vR2mT6wLpX4n", "ghp_Zq8vR2mT6wLpX4nB9s", "Zq8v.R2mT~6wLp%3DX4-nB+=", "u:Zq8vR2mT6wLpX4nB", "Zq8vR2mT/6wLpX4nB9s"} {
+			one := scheme + user + "@git.example.com/a/b"
+			texts = append(texts, one, "x"+one, one+" "+one, `"`+one+`",`+"\n"+one, scheme+one)
+		}
+	}
 	// keys in base58 and base32, a letter short and a letter long
 	rnd := rand.New(rand.NewPCG(7, 7))
 	for _, of := range []struct{ lead, in string }{{"", b58Alphabet}, {"xprv", b58Alphabet}, {"Zprv", b58Alphabet}, {"S", "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"}} {
@@ -129,8 +146,8 @@ func TestSpotsFindWhatTheTextHas(t *testing.T) {
 		}
 		t.Logf("rule %d %s: %d matches", i, r.kind, found)
 	}
-	if n != 21 {
-		t.Errorf("%d rules with spots looked at, want 21", n)
+	if n != 30 {
+		t.Errorf("%d rules with spots looked at, want 30", n)
 	}
 }
 

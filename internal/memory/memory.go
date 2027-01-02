@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yetone/magpie/internal/gitdir"
+	"github.com/yetone/magpie/internal/redact"
 )
 
 // The kinds of memory. A kind decides how long a memory stays true and
@@ -213,13 +214,18 @@ const (
 	maxDismissedScoped = 200
 )
 
-// dismiss notes that the user threw m away, when it was distilled: the
-// same text isn't proposed again.
-func dismiss(f *file, m *Memory) {
-	if m.Origin != FromInferred {
+// dismiss notes that m was thrown away, so the same text isn't proposed
+// again: one the user threw away wherever it came from (#10452), and a
+// distilled one that only expired (Prune). An agent's own memory_forget
+// of what an agent saved says nothing of what the user wants.
+//
+// A key or password in it isn't kept (thrown): deleting the memory is how
+// the user gets rid of one.
+func dismiss(f *file, m *Memory, byUser bool) {
+	if m.Origin != FromInferred && !byUser {
 		return
 	}
-	n := norm(m.Text)
+	n := thrown(m.Text)
 	if sc := f.DismissedScoped[m.Scope]; m.Scope != "" && !slices.Contains(sc, n) {
 		if f.DismissedScoped == nil {
 			f.DismissedScoped = map[string][]string{}
@@ -230,6 +236,11 @@ func dismiss(f *file, m *Memory) {
 		}
 		f.DismissedScoped[m.Scope] = sc
 	}
+	if m.Origin != FromInferred && m.Scope != Global {
+		// thrown out of this project alone: another one's conversations
+		// may still give it (DismissedFor)
+		return
+	}
 	if slices.Contains(f.Dismissed, n) {
 		return
 	}
@@ -239,8 +250,8 @@ func dismiss(f *file, m *Memory) {
 	}
 }
 
-// DismissedFor is the newest n texts (norm) of distilled memories the user
-// threw away that are everyone's (global) or proj's (nil for none), oldest
+// DismissedFor is the newest n texts (norm) of the memories the user
+// threw away (dismiss) that are everyone's (global) or proj's (nil for none), oldest
 // of them first, newest last; every one when n <= 0. Another project's are
 // never among them: they are shown to a model reading proj's conversation
 // (memdistill), and one project's notes aren't another's to see. Those
@@ -277,9 +288,10 @@ func DismissedFor(proj *Project, n int) ([]string, error) {
 	return out, nil
 }
 
-// Dismissed is the last n texts (norm) of distilled memories the user
-// deleted or archived, every one kept when n <= 0 or n is more than
-// there are. They are in the order they were thrown away, oldest first:
+// Dismissed is the last n texts (norm) of the memories the user deleted
+// or archived, every one kept when n <= 0 or n is more than there are.
+// One of a project that wasn't distilled, but saved by an agent, written
+// or imported, is in DismissedFor that project alone. They are in the order they were thrown away, oldest first:
 // the newest is the last.
 func Dismissed(n int) ([]string, error) {
 	f, err := viewShared()
@@ -449,6 +461,10 @@ func norm(s string) string {
 	return strings.TrimRight(s, ".。!！ ")
 }
 
+// thrown is s as a text thrown away is kept: norm's, with each secret in it
+// taken out first, while it still is as it was written.
+func thrown(s string) string { return norm(redact.Scrub(s)) }
+
 // Save adds a memory from origin, with src where it came from (nil for
 // none). A memory with the same text in the same scope, not archived, is
 // not added again: it gets the source, the tags it lacked and the newer
@@ -481,7 +497,7 @@ func Save(in Input, origin string, src *Source, proj *Project) (m *Memory, added
 	err = change(func(f *file) error {
 		if origin == FromInferred {
 			n := norm(m.Text)
-			if slices.Contains(f.Dismissed, n) {
+			if slices.Contains(f.Dismissed, n) || slices.Contains(f.Dismissed, thrown(m.Text)) {
 				m = nil
 				return errSkip
 			}
@@ -657,7 +673,7 @@ func editIn(f *file, m *Memory, in Input, byUser bool) error {
 		return err
 	}
 	if byUser && c.Status == Archived && m.Status != Archived {
-		dismiss(f, m)
+		dismiss(f, m, true)
 	}
 	if byUser && (in.Text != nil || in.Kind != nil || in.Scope != nil || in.Why != nil) {
 		c.Origin = FromUser
@@ -729,7 +745,7 @@ func Remove(ids ...string) error {
 		f.Memories = slices.DeleteFunc(f.Memories, func(m *Memory) bool {
 			if picked[m.ID] {
 				f.leaves(m, ByYou)
-				dismiss(f, m)
+				dismiss(f, m, true)
 				removed(f, m.ID)
 				return true
 			}
