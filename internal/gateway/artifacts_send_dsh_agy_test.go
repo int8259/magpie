@@ -49,6 +49,7 @@ func TestCommentGoesToDshAndAgy(t *testing.T) {
 func TestSendDshTakesUpTheSessionOrStartsOne(t *testing.T) {
 	look, ses, run := sendLook, sendSessions, sendRun
 	t.Cleanup(func() { sendLook, sendSessions, sendRun = look, ses, run })
+	helpSays(t, allFlags)
 	dir := t.TempDir()
 	at := time.Now()
 	sendLook = func(string) string { return filepath.Join(dir, "bin", "dsh") }
@@ -56,7 +57,7 @@ func TestSendDshTakesUpTheSessionOrStartsOne(t *testing.T) {
 	for _, refuse := range []bool{false, true} {
 		var calls [][]string
 		sendRun = func(_ context.Context, d, stdin string, env []string, _ string, args ...string) ([]byte, []byte, error) {
-			calls = append(calls, args)
+			calls = append(calls, noModule(t, args))
 			if d != dir || stdin == "" || len(env) != 0 {
 				t.Errorf("dsh started in %q with %v, stdin %q", d, env, stdin)
 			}
@@ -97,6 +98,7 @@ func TestSendDshTakesUpTheSessionOrStartsOne(t *testing.T) {
 // and the user's settings.json have; a second --settings would replace
 // the first.
 func TestSendAgyOnMagpie(t *testing.T) {
+	helpSays(t, allFlags)
 	look, ses, run, start := sendLook, sendSessions, sendRun, SendStart
 	t.Cleanup(func() { sendLook, sendSessions, sendRun, SendStart = look, ses, run, start })
 	dir := t.TempDir()
@@ -181,6 +183,7 @@ func TestSendAgyOnMagpie(t *testing.T) {
 // its error, or the tools it was refused, which a run without a window
 // can't ask for.
 func TestSendAgyNoAnswer(t *testing.T) {
+	helpSays(t, allFlags)
 	look, ses, run, start := sendLook, sendSessions, sendRun, SendStart
 	t.Cleanup(func() { sendLook, sendSessions, sendRun, SendStart = look, ses, run, start })
 	SendStart = nil
@@ -216,6 +219,7 @@ func TestWithEnv(t *testing.T) {
 // A conversation agy no longer has is not a reason to drop the comment:
 // agy says `conversation "<id>" not found`, and a new one takes it.
 func TestSendAgyConversationGone(t *testing.T) {
+	helpSays(t, allFlags)
 	look, run, start := sendLook, sendRun, SendStart
 	t.Cleanup(func() { sendLook, sendRun, SendStart = look, run, start })
 	SendStart = nil

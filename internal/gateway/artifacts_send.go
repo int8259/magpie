@@ -671,13 +671,16 @@ var sendArtifactTools = []string{artifactPublishTool, artifactReadTool, artifact
 // tools, so they stay out. Read, Edit and Write stay out too: named bare
 // they hold everywhere on the disk (~/.ssh, a login item), while the run
 // reads its own folder unasked and acceptEdits lets it write there.
-var sendTools = func() []string {
+// They are made when a run is sent, not at start: HubToolName compiles
+// the router's name pattern, which every launch would otherwise pay for
+// (TestInitLeavesLazyTables).
+func sendTools() []string {
 	var out []string
 	for _, t := range sendArtifactTools {
 		out = append(out, "mcp__"+artifactsServerName+"__"+t, "mcp__"+HubEntry+"__"+HubToolName(artifactsServerName, t))
 	}
 	return out
-}()
+}
 
 // sendHomeOff are the tools and files a sent Claude Code is kept from
 // when the folder it works in is the user's home, where "its own folder"
@@ -731,7 +734,7 @@ func sendAgent(ctx context.Context, a *artifact.Artifact, t artifact.Thread, age
 	var args []string
 	switch agent {
 	case "claude":
-		args = []string{"-p", "--output-format", "json", "--permission-mode", "acceptEdits", "--allowedTools", strings.Join(sendTools, ",")}
+		args = []string{"-p", "--output-format", "json", "--permission-mode", "acceptEdits", "--allowedTools", strings.Join(sendTools(), ",")}
 		if home {
 			args = append(args, "--disallowedTools", strings.Join(sendHomeOff(), ","))
 		}
@@ -751,46 +754,13 @@ func sendAgent(ctx context.Context, a *artifact.Artifact, t artifact.Thread, age
 		}
 		return res.Result, nil
 	case "codex":
-		last, err := appdir.CreateTemp("", "magpie-send-*.txt")
-		if err != nil {
-			return "", err
-		}
-		last.Close()
-		defer os.Remove(last.Name())
-		args = []string{"exec"}
-		if sid != "" {
-			args = append(args, "resume", sid)
-		}
-		args = append(args, "--skip-git-repo-check", "-c", `sandbox_mode="workspace-write"`, "-o", last.Name(), "-")
-		out, errb, err := sendRun(ctx, dir, prompt, nil, bin, args...)
-		said, _ := os.ReadFile(last.Name())
-		if len(bytes.TrimSpace(said)) == 0 {
-			return "", runError(err, errb, out)
-		}
-		return string(said), nil
+		return sendCodex(ctx, dir, prompt, bin, sid, home)
 	case "opencode":
-		args = []string{"run", "--format", "json"}
-		if sid != "" {
-			args = append(args, "--session", sid)
-		}
-		out, errb, err := sendRun(ctx, dir, prompt, nil, bin, args...)
-		said := opencodeText(out)
-		if said == "" {
-			return "", runError(err, errb, out)
-		}
-		return said, nil
+		return sendOpencode(ctx, dir, prompt, bin, sid, home)
 	case "pi":
-		args = []string{"-p"}
-		if sid != "" {
-			args = append(args, "--session", sid)
-		}
-		out, errb, err := sendRun(ctx, dir, prompt, nil, bin, args...)
-		if err != nil || len(bytes.TrimSpace(out)) == 0 {
-			return "", runError(err, errb, out)
-		}
-		return string(out), nil
+		return sendPi(ctx, dir, prompt, bin, sid, home)
 	case "dsh":
-		return sendDsh(ctx, dir, prompt, bin, sid)
+		return sendDsh(ctx, dir, prompt, bin, sid, home)
 	case "agy":
 		return sendAgy(ctx, dir, prompt, bin, sid)
 	}
@@ -803,15 +773,24 @@ func sendAgent(ctx context.Context, a *artifact.Artifact, t artifact.Thread, age
 // recorded in, and not one under an agent preset, a subagent's or one a
 // dsh open elsewhere is running: it says `dsh: session "<id>" …` and
 // quits, and the comment then goes to a new session in the same folder.
-func sendDsh(ctx context.Context, dir, prompt, bin, sid string) (string, error) {
-	args := []string{"--profile", "headless"}
+func sendDsh(ctx context.Context, dir, prompt, bin, sid string, home bool) (string, error) {
+	if err := takesModule(ctx, "dsh", bin, "--profile", "--patch"); err != nil {
+		return "", err
+	}
+	guard, patch, err := dshGuard(dir, home)
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(guard)
+	// dsh's own options end at the first of the runner's
+	args := []string{"--profile", "headless", "--patch", patch}
 	if sid != "" {
 		args = append(args, "--session-id", sid)
 	}
 	out, errb, err := sendRun(ctx, dir, prompt, nil, bin, args...)
 	if sid != "" && err != nil && bytes.Contains(errb, []byte(`dsh: session "`+sid+`"`)) {
 		log.Printf("artifact send: dsh didn't take up %s (%s); a new session takes the comment", sid, logWords(saidLine(errb)))
-		out, errb, err = sendRun(ctx, dir, prompt, nil, bin, args[:2]...)
+		out, errb, err = sendRun(ctx, dir, prompt, nil, bin, args[:4]...)
 	}
 	if err != nil || len(bytes.TrimSpace(out)) == 0 {
 		return "", runError(err, errb, out)
@@ -824,13 +803,13 @@ func sendDsh(ctx context.Context, dir, prompt, bin, sid string) (string, error) 
 // and through the hub, where they are named magpie-artifacts__<tool>.
 // Writing in its folder is agySendFiles'. Never a command: agy run
 // without a window turns down what it would ask for.
-var agySendAllow = func() []string {
+func agySendAllow() []string {
 	var out []string
 	for _, t := range sendArtifactTools {
 		out = append(out, "mcp("+artifactsServerName+"/"+t+")", "mcp(magpie/"+t+")", "mcp(magpie/"+artifactsServerName+hubSep+t+")")
 	}
 	return out
-}()
+}
 
 // agyKept are what git, an editor or an agent runs or obeys in a folder:
 // a sent agy writes none of them, as Claude Code and Codex don't unasked.
@@ -906,6 +885,10 @@ func homeOwnFiles(home string) []string {
 // replace the first, and the file's allow rules take the place of
 // settings.json's; its deny rules are given again beside the run's.
 func sendAgy(ctx context.Context, dir, prompt, bin, sid string) (string, error) {
+	alone, err := ownServer(ctx, "agy", bin)
+	if err != nil {
+		return "", err
+	}
 	var env, pre []string
 	if SendStart != nil {
 		env, pre = SendStart("agy")
@@ -953,7 +936,7 @@ func sendAgy(ctx context.Context, dir, prompt, bin, sid string) (string, error) 
 	}
 	atHome, _ := homeIn(dir)
 	mayWrite, mayNot := agySendFiles(dir, atHome)
-	rules("allow", ownSettings.Permissions.Allow, append(mayWrite, agySendAllow...))
+	rules("allow", ownSettings.Permissions.Allow, append(mayWrite, agySendAllow()...))
 	rules("deny", ownSettings.Permissions.Deny, mayNot)
 	settings["permissions"] = perm
 	f, err := appdir.CreateTemp("", "magpie-send-agy-*.json")
@@ -969,7 +952,7 @@ func sendAgy(ctx context.Context, dir, prompt, bin, sid string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	args := append(pre, "--settings", f.Name(), "--input-format", "stream-json", "--output-format", "stream-json")
+	args := append(append(pre, alone...), "--settings", f.Name(), "--input-format", "stream-json", "--output-format", "stream-json")
 	line, _ := json.Marshal(map[string]any{"event": "user", "message": map[string]any{"content": prompt}})
 	var out, errb []byte
 	var r agyResultEvent

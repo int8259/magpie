@@ -866,14 +866,28 @@ function balanceRepeated(q, ws = q.windows) {
 // hide menu (cardHideKind)
 const withoutRepeat = (q, ws) => balanceRepeated(q, ws)
   ? { ...q, windows: q.windows || [], balance: "", balanceSplit: null, balanceTrend: null, repeats: q.balance } : q;
+// skydiveLine: the Skydive allowance of the ChatGPT account user, whose
+// Codex reading q is, a line of its own while Skydive is on (#11412)
+function skydiveLine(q, user, brief) {
+  if (!user || !state?.settings?.skydive) return [];
+  const at = new Comment();
+  let line = at;
+  modDraw("skydiveLeft", () => import(new URL("skydiveleft.js", document.baseURI).href), () => {
+    line = skydiveLeft(user, q.readAt, brief);
+    at.replaceWith(line);
+  });
+  return [line];
+}
 // aqBalance: the Agents page's account line's balance (accountQuota),
-// none when one of its windows tells it as its left
+// none when one of its windows tells it as its left; and with it a Codex
+// account's Skydive allowance, which goes under its windows
 function aqBalance(q) {
-  if (!q.balance || balanceRepeated(q)) return [];
+  const sky = skydiveLine(q, Object.entries(loginUsage.codex?.data || {}).find((e) => e[1] === q)?.[0]);
+  if (!q.balance || balanceRepeated(q)) return sky;
   const balance = el("span", "aq-w aq-balance");
   balance.title = t("What is left on the account besides its windows");
   balance.append(el("span", "aq-n", t("Balance")), el("b", "", q.balance));
-  return [balance];
+  return [balance, ...sky];
 }
 // keyCards (renderQuotas, the panel's and the table's) puts a key's balance on its plan's card (#1658); a failed one
 // keeps its own. balanceCard is its id, for the menu bar.
@@ -3390,6 +3404,15 @@ function ledDetail(r) {
     dd.append(go);
     dl.append(el("dt", "", t("Routing")), dd);
   }
+  // sent as written while the rest is masked, for the project it was made
+  // in (Projects not masked, #10565), which only its route keeps
+  if (r.route_id && !r.computer && window.routeOf) {
+    const after = dl.lastElementChild;
+    window.routeOf(r.route_id, r.t).then((route) => {
+      if (typeof route?.unmasked !== "string" || !route.unmasked || after.parentNode !== dl) return;
+      after.after(el("dt", "", t("Masking")), el("dd", "led-unmasked", t("Off for the project {project}", { project: route.unmasked })));
+    });
+  }
   if (r.computerName) add("Computer", r.computerName);
   // the client's own name, for one the user counts as an agent (#1958)
   add("Client", r.client);
@@ -4234,6 +4257,10 @@ function ledLines(g, Y, x0, slot, segs) {
   for (const [key, color, vs] of parts) {
     if (vs.some((v) => v > 0)) series(key, color, vs, under);
   }
+  // one folded into Other, while the ranking has it stand out. The one drawn
+  // before it is gone, so it goes under the last of the chart's own
+  const last = head;
+  return (k) => { head = last; series(k, "var(--faint)", pts.map((p) => ledPart(metric, p.by?.[split]?.[k] || {})), under); };
 }
 
 function drawLedTrend() {

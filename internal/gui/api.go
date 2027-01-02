@@ -60,6 +60,7 @@ import (
 	"github.com/yetone/magpie/internal/ownenv"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/profile"
+	"github.com/yetone/magpie/internal/projectmask"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/redact"
 	"github.com/yetone/magpie/internal/sessions"
@@ -254,13 +255,15 @@ type unservedJSON struct {
 // picker on Windows doesn't read), and the key typed there. Say: what is
 // wrong instead (agent.Chosen.Say), Mark how the row draws it, with no file
 // to choose again: the app still sends the plain word it was given before
-// ("wait"), or there is no key to give ("bad").
+// ("wait"), or there is no key to give ("bad"). Address is the gateway's,
+// for an app that takes that and the key instead of a file.
 type chosenInJSON struct {
-	Where string `json:"where"`
-	Path  string `json:"path"`
-	Key   string `json:"key"`
-	Say   string `json:"say,omitempty"`
-	Mark  string `json:"mark,omitempty"`
+	Where   string `json:"where"`
+	Path    string `json:"path"`
+	Address string `json:"address,omitempty"`
+	Key     string `json:"key"`
+	Say     string `json:"say,omitempty"`
+	Mark    string `json:"mark,omitempty"`
 }
 
 // chosenInOf is c of the agent whose file is at path, as the row has it.
@@ -270,6 +273,10 @@ func chosenInOf(path string, c agent.Chosen) *chosenInJSON {
 		return &chosenInJSON{Where: c.Where, Say: c.Say, Mark: "bad"}
 	case c.Old:
 		return &chosenInJSON{Where: c.Where, Key: c.Key, Say: c.Say, Mark: "wait"}
+	case c.Address != "":
+		return &chosenInJSON{Where: c.Where, Address: c.Address, Key: c.Key, Say: c.Say}
+	case c.Say != "":
+		return &chosenInJSON{Where: c.Where, Say: c.Say, Mark: "wait"}
 	}
 	return &chosenInJSON{Where: c.Where, Path: path, Key: c.Key}
 }
@@ -1093,6 +1100,9 @@ func searchState(s *settingsJSON) {
 		}
 		s.SearchVendors = append(s.SearchVendors, j)
 	}
+	// which ones are picked, shown: no request goes to them, so an
+	// account whose allowance was never read isn't waited for (#12168)
+	release := provider.Unwaited()
 	s.SearchProvider = gateway.Searcher()
 	s.SearchAuto, s.SearchUnused = gateway.AutoSearcher(), gateway.SearcherUnused()
 	s.SearchEfforts, s.SearchEffortNow = gateway.SearchEfforts(), gateway.SearchEffortNow()
@@ -1100,7 +1110,9 @@ func searchState(s *settingsJSON) {
 		s.SearchFailed = &searchFailedJSON{Searcher: f.Searcher, Why: f.Why, NothingFound: f.NothingFound, NotSearched: f.NotSearched, Instead: f.Instead, At: f.At}
 	}
 	s.SearchChoices = []searchChoiceJSON{}
-	for _, c := range gateway.Searchers() {
+	choices := gateway.Searchers()
+	release()
+	for _, c := range choices {
 		p := c.Provider
 		j := searchChoiceJSON{ID: p.ID, Name: p.Shown(), Icon: p.Icon, Small: c.Small, SmallName: names[p.ID+"/"+c.Small], Models: []modelRef{}, Service: c.Service, Own: c.Own, Search: c.Search}
 		for _, m := range c.Models {
@@ -1276,8 +1288,10 @@ func settingsState() settingsJSON {
 	s.CheckinPlugins = provider.PluginCheckins()
 	s.CheckinRelays = provider.RelayCheckins()
 	s.CheckinAccounts = provider.CheckinAccounts()
+	release := provider.Unwaited() // as the searcher above
 	s.VisionAuto, s.VisionModels, s.VisionMissing = gateway.AutoVision(), []modelRef{}, gateway.VisionMissing()
 	s.VisionEfforts, s.VisionEffortNow = gateway.VisionEfforts(), gateway.VisionEffortNow()
+	release()
 	// the pickers below offer each provider's models the newest first
 	// (elis_pina on X)
 	newest := provider.NewestFirst(provider.Served())
@@ -1890,6 +1904,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 	})
 	omarchyRoutes(mux, w)
 	fontRoutes(mux, isWeb(w), !fonts.Available, fonts.List)
+	dropOldState()
 	mux.HandleFunc("GET /api/state", func(rw http.ResponseWriter, r *http.Request) {
 		// the panel and its model picker load from here: an account still
 		// without its vendor's list (one whose try at start-up failed) is
@@ -4127,6 +4142,39 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		if err := settings.Save(s); err != nil {
 			fail(rw, err)
 			return
+		}
+		writeJSON(rw, settingsState())
+	})
+	// the projects sent unmasked while masking is on (#10565): a folder
+	// listed, one taken off, or both. A field left out changes nothing
+	mux.HandleFunc("POST /api/settings/unmasked-projects", func(rw http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Add    string `json:"add"`
+			Remove string `json:"remove"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			fail(rw, err)
+			return
+		}
+		if in.Add != "" {
+			dir, err := projectmask.Typed(in.Add)
+			if err == nil {
+				_, _, err = projectmask.Add(dir)
+			}
+			if err != nil {
+				fail(rw, err)
+				return
+			}
+		}
+		if in.Remove != "" {
+			dir, err := projectmask.Typed(in.Remove)
+			if err == nil {
+				_, err = projectmask.Remove(dir)
+			}
+			if err != nil {
+				fail(rw, err)
+				return
+			}
 		}
 		writeJSON(rw, settingsState())
 	})

@@ -235,6 +235,7 @@ var cliForRoute = map[string]string{
 	"POST /api/settings/search-key":        "magpie search",
 	"POST /api/settings/search-count":      "magpie search count",
 	"POST /api/settings/update-mirror":     "magpie update mirror",
+	"POST /api/settings/unmasked-projects": "magpie settings unmasked-projects",
 	"POST /api/sync":                       "magpie sync",
 	"GET /api/artifacts":                   "magpie artifacts",
 	"POST /api/artifacts/meta":             "magpie artifacts rename",
@@ -304,6 +305,7 @@ var cliForRoute = map[string]string{
 	"GET /api/usage":                       "magpie usage",
 	"GET /api/usage/quotas":                "magpie quota",
 	"GET /api/usage/quotas/history":        "magpie quota history",
+	"GET /api/usage/skydive":               "magpie quota",
 	"POST /api/usage/plugin-action":        "magpie quota action",
 	"GET /api/usage/requests.csv":          "magpie usage --csv",
 	"POST /api/usage/workbuddy-checkin":    "magpie accounts checkin",
@@ -708,6 +710,7 @@ var notYet = map[string]string{
 	"GET /api/sessions/work":                     U,  // sessions_manage.go
 	"GET /api/sessions/markdown":                 U,  // sessions.go
 	"GET /api/sessions/one":                      U,  // sessions.go
+	"GET /api/sessions/library-skills":           U,  // library_skill_use.go
 	"GET /api/sessions/overview":                 U,  // sessions.go
 	"GET /api/sessions/progress":                 U,  // sessions.go
 	"GET /api/sessions/stats":                    U,  // sessions.go

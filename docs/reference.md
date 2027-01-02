@@ -1211,7 +1211,10 @@ agent it writes no key for, first in its address
 Codex is given through it, plugins (`MAGPIE_KEY`) and magpie's own
 commands send it too. Infinitary, whose key you paste in it yourself, has a
 random key of its own, set or not: **Copy key** on its row on the Agents
-page, ended by disconnecting it there. While the setting is on, the address
+page, ended by disconnecting it there. Claude for Microsoft 365 is a web
+page, so it gets a gateway key of its own, listed with the others; **Copy
+address** and **Copy key** on its row give what its sign-in asks for, and
+disconnecting it removes the key. While the setting is on, the address
 in Infinitary's file holds the local key as well. A request on loopback is
 then answered only with one of these keys or an enabled gateway key, on every
 route: the model APIs, `count_tokens`, `/v1/models`, quotas, the MCP
@@ -3646,6 +3649,7 @@ It exposes:
 | `/v1beta/models/{model}:generateContent` | Google Gemini (also `:streamGenerateContent`, `:countTokens`) |
 | `/v1/audio/transcriptions`, `/v1/audio/translations` | OpenAI speech to text (multipart, passed through; DeepSeek's own is asked at its API) |
 | `/v1/audio/speech`       | OpenAI text to speech (JSON in, the vendor's audio or SSE streamed back; DeepSeek's own is asked at its API) |
+| `/v1/realtime`           | OpenAI Realtime, a WebSocket for a talk by voice (below) |
 | `/v1/models`, `/v1beta/models` | the catalog            |
 | `/v1/codex/models`       | the catalog as Codex's `model_catalog_url` reads it ([Codex on another computer](#providers-and-the-gateway)) |
 | `/api/version`, `/api/tags`, `/api/show` | the catalog as an Ollama server lists it, for a client that takes a custom endpoint only as Ollama (below) |
@@ -3777,6 +3781,18 @@ models are named `provider/model`.
   `input` and `instructions` are masked as your redaction settings say;
   the answer is audio, so a masked value is read aloud as its
   placeholder.
+- A talk by voice (`/v1/realtime?model=…`, a WebSocket) takes OpenAI's
+  realtime events, its `model` a magpie id such as
+  `openai/gpt-realtime-2.1` or a realtime model of Alibaba's DashScope.
+  Events go both ways as they came, their text masked as your redaction
+  settings say and the audio not.
+  Volcengine's full-duplex voice (Seeduplex) goes the same way with a key
+  of its speech console: add a provider with the address
+  `https://openspeech.bytedance.com/api/v3`, that key and the model
+  `1.2.6.1`, and open `/v1/realtime?model=<provider>/1.2.6.1`. The client
+  sends the events Volcengine documents, `session.create` first, and a
+  gateway key in place of the vendor's. Volcengine's page on it names no
+  token count, so its tokens may be missing from the usage log.
 - Every reply names who answered in `X-Magpie-Provider` (the provider)
   and `X-Magpie-Model` (`provider/model`), and so does the usage log. A
   conversation's reply, a stream too, also says its route's id in
@@ -4499,6 +4515,21 @@ vendors aren't asked. Name the account by its login or its alias, or write
 asks nobody and prints what was read, saying so on stderr, so a status line
 can run it in a loop. `--json` prints the card as `magpie quota --json` does,
 with `readAt` (when it was read) and `error` (why it couldn't be).
+
+With Skydive switched on in the app, `magpie quota` shows each ChatGPT
+account's Skydive allowance after its Codex windows ("Skydive 7d 38%"), and
+`--json` gives it as `skydive` on the account's card, apart from `windows`:
+
+```
+"skydive": {"user":"a@example.com","readAt":"2027-01-01T09:00:00Z","windows":[
+  {"name":"7 days","used":38,"resetsAt":"2027-01-04T09:00:00Z","trial":true},
+  {"name":"14 days","used":null}]}
+```
+
+`used` is null for a share ChatGPT didn't tell, and `unknown: true` with no
+windows says that nothing is known. It is shown and nothing else: no
+account rests, is passed over or is switched from for it.
+`GET /v1/magpie/quotas` leaves it out.
 
 `magpie quota wait <provider|account>` blocks until that subscription (any
 of its accounts magpie has on) or that one account has allowance again — no
@@ -5708,6 +5739,7 @@ magpie settings get usageAlert
 magpie settings set noBird on   # checked and saved as the window saves it
 magpie settings set redactWords acme,globex
 magpie settings set maskingOff on   # masking off as a whole, your own words too; every choice under it is kept for when it is on
+magpie settings unmasked-projects add ~/code/site   # send this project's requests to every provider as written while masking is on; in doubt a request is masked (list, remove <folder>, --json)
 magpie settings reset theme     # back to its default
 magpie settings set dayStart 4   # a day starts at 4:00 (0 to 6): the Usage page and daily and monthly key caps cut days there; the Sessions page does not yet
 magpie settings set cardColumns 3   # the Usage page's allowance cards in 3 columns at every window width (1 to 4; 0 fits as many as there is room for)

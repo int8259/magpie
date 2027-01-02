@@ -444,7 +444,12 @@ commit.**
   longer, and said "Not changed: the plugins repo's think-tags middleware"
   with the same rule. Nothing was filed until the review's plugins#176,
   fixed half an hour later.
-- Seen 1× (2026-10-17).
+- 86b10ce2e6 (#12178, 01-02) stopped the project-mask map dropping its
+  oldest by the clock, which can't order entries within one Windows
+  clock step, and said "Not changed: the gateway's other maps that drop
+  their oldest by time". There are 14, two of which can drop the entry
+  just stored; nothing was filed until the review's #12197.
+- Seen 2× (2026-10-17, 2027-01-02).
 
 **A fix that holds only for new data says what happens to the old, for
 every user.**
@@ -1568,6 +1573,34 @@ the path the change reaches** (a CSS or JS change runs `go test
 ./internal/gui`) is in the code standards since 01-01. See
 [Moved to the code standards](#moved-to-the-code-standards).
 
+**A package-level value, regexp or allocation count is run against the
+root package's and internal/testenv's guard tests.** `go test .
+./internal/testenv` takes a minute, and TestInitLeavesLazyTables,
+TestNoEagerPackageRegexps and TestNoAllocsCountedWithTheWarmUps live
+there, not in the package changed.
+- 01-02: efdc7a5ff2 made sendTools and agySendAllow at launch, and
+  HubToolName ran the router's name pattern with them; ccb2140d34
+  compiled codexVersionRe at launch. Both ran chosen gateway tests.
+  TestInitLeavesLazyTables (216,040 > 200,000 bytes on ubuntu) was red
+  on main under v0.1.8217 to v0.1.8232, TestNoEagerPackageRegexps under
+  v0.1.8228 to v0.1.8230. a93d398ddd ran the root package and the
+  gateway whole but not internal/testenv, so
+  TestNoAllocsCountedWithTheWarmUps was red under v0.1.8229 and
+  v0.1.8230. c9b6f89340 mended the last two and 0504fb95de the first
+  (#12175).
+- 11-11: 8b2fb6b08's package regexps skipped lazyre (d62220d43, above).
+- An init that runs a regexp reads differently from run to run. At
+  the red main mica read 173,944 bytes with GOMAXPROCS=1, three runs
+  out of three, and 175,608 to 217,696 over nine runs with its 12,
+  where CI read 212,576 on macOS and 212,632 on ubuntu, and Windows
+  221,128. Build tags, the environment and the Go version changed
+  nothing. Most likely it is the backtracker's 32 KB of match state,
+  which comes from a sync.Pool kept per processor and is made again
+  when the init runs on one whose pool is empty. Judge a budget by
+  CI's number, or by the highest of several runs at the machine's own
+  core count, never by one local run under the bar.
+- Seen 2× (2026-11-11, 2027-01-02).
+
 **A fix that adds an exception to a rule tests the rule still holds
 where the exception doesn't apply, and updates the doc that states it.**
 - fc8eb2d23c (12-06, this loop's own) fixed #9166: a slow last try now
@@ -2001,6 +2034,12 @@ cause:
     days with no owner, and #3104 (usage-ledger) has had none since
     10-20. A filed red is still a test that checks nothing after its
     first failure.
+  - 01-02: #10692 (editor-hints, ja and de at 420) was filed on 12-19
+    with its cause found, and then only named as "open before this"
+    in later records, c363a2f551's among them, which changed that
+    very form. The fix was one line, the same one c687dbdc6 made on
+    11-18 for the same class (13ce3bd6b9). A run that meets a filed
+    red with its cause in the issue takes it, or says who has it.
 - A cancelled run tests nothing. On 10-14 nine pushes in ten minutes
   cancelled each other's runs, and 3c4b4dc97 never had a run of its own;
   its red showed first at 84f14e555.
@@ -2014,6 +2053,15 @@ cause:
     full suite greps the tests for the behaviour it changes (here
     "one-off") and reads its own commit's run, or the first finished
     run after it, to the end.
+  - 01-02: 86e51285c3 (the send guard, #12173) began reading
+    OPENCODE_CONFIG_CONTENT in internal/gateway and ran its own tests,
+    not the whole suite. internal/agent's TestFolderVarsAreListed
+    checks that every variable those packages read is in agentenv.Vars,
+    and it went red. 86e51285c3's own run was cancelled while it waited
+    behind a 48-minute race job, so the red first showed on
+    7e8ebbec2f's run; fixed in bfdb2c1b0e (#12188). A commit that reads
+    a new environment variable adds it to agentenv.Vars, or says why
+    not, whatever package it is in.
   - 11-15: main's colour is the Test workflow's. The review loop read
     the Docker workflow's green runs and called main green while Test
     was red at 923cc8747 (macOS step cap at 75m, nothing printed after
@@ -2466,7 +2514,10 @@ standards since 10-18, widened to a worktree and its logs. See
   run: the whole Go suite", and TestLabelsClipAtTheirSidesOnly in
   internal/gui was red under nine tags until 9f2777f6f9. The 12-06 and
   12-07 evidence (1dda50ce2a, 313cb0281d, 3c91ae8a74) is in the code
-  standards' "Run `./...`" criterion.
+  standards' "Run `./...`" criterion. Missed again on 01-02: three
+  gateway commits ran chosen tests and left the root package's and
+  internal/testenv's guards red under 16 tags (#12175; the lesson on
+  package-level values above).
 - **A byte or allocation count runs once under -race before it lands**
   (12-09, 12-10, 12-13). On 12-13 36f6f507ae added
   TestWriterStreamAllocates, a TotalAlloc budget of 10 times a 1 MB

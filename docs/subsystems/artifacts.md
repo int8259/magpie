@@ -884,7 +884,7 @@ Sending to the agent:
   page, sharing it and its endpoints, secrets and scripts
   are never allowed unasked, since the page's own words reach the agent and
   may be someone else's), `codex exec
-  resume` (workspace-write), `opencode run --session`, `pi -p
+  resume` (a permission profile, below), `opencode run --session`, `pi -p
   --session`, `dsh --profile headless --session-id`, `agy
   --conversation`. None found: a new session, in the publisher's folder
   or one of the artifact's own under `.runs`. dsh won't take up a
@@ -906,9 +906,15 @@ Sending to the agent:
   process started (`sentRunOf`); the MCP router asks the same and passes
   the answer on as `_meta["magpie/sent"]`. When the system can't say who
   holds the connection, a call by the run's agent's name counts as the
-  run's. The user's own window of the same agent isn't held. An agent
-  whose command only hands the work to a service already running isn't
-  told apart from that service's other work.
+  run's. The user's own window of the same agent isn't held.
+- A call made by a server the comment didn't start can't be told from that
+  server's other work, so a run never shares one: OpenCode 2 is started
+  with `--standalone` (its background service takes every run otherwise)
+  and Antigravity from 1.6.0 with `--no-server` (`ownServer`). Whether the
+  one installed has the flag is read from its own help, since an older one
+  refuses it; when the help can't be read the comment isn't sent. What the
+  user put between an agent and magpie themselves, a bridge kept running
+  as a service, is still not told apart.
 - agy runs with `--input-format stream-json --output-format
   stream-json` (`-p` reads no stdin), started as `magpie agy run`
   starts it (`SendStart`, set by internal/agent: the gateway's
@@ -929,8 +935,45 @@ Sending to the agent:
   commands (a pattern such as `cat .ss?/id` passes its Read rules) and agy
   writes nothing. A folder the home is in (`/`, which an app starts its
   servers in) is no project's: the run is in the artifact's own, in a new
-  session. What Codex, OpenCode, Pi and dsh may read and write is their
-  own rules'.
+  session.
+- Codex's own sandbox keeps its commands from writing outside the folder
+  and lets them read the whole disk, so the run has a permission profile of
+  its own (`codexProfile`, [artifacts_send_codex.go](../../internal/gateway/artifacts_send_codex.go)):
+  the folder (only read in the home, as above), a temp folder of the run's
+  and the system's own files. What can't be held to it has neither commands
+  nor `view_image`, which opens any image: Codex before 0.138, and Codex on
+  Windows without its elevated sandbox, which refuses to start under the
+  profile and is started again without it. `codex features list` has to say
+  both are off (`codexOpensNothing`); one that doesn't, as any before 0.150,
+  isn't sent the comment.
+- OpenCode, Pi and dsh have no option that holds a run to a folder (dsh's
+  sandbox limits what is written, not what is read), so the run loads a
+  module of magpie's that is asked before every tool call
+  ([artifacts_send_guard.go](../../internal/gateway/artifacts_send_guard.go),
+  [sendguard](../../internal/gateway/sendguard)). It lets through the file
+  tools it knows, with the arguments it knows, on paths whose links lead
+  into the folder, and magpie's own MCP tools; no commands, no agents of the
+  run's own, no web, no other MCP server, no writes to a name that starts
+  with a dot or to OpenCode's settings, and no files at all in the home.
+  The module is written for each run into a folder of the user's own in the
+  temp folder, and removed after it. Without it nothing runs: Pi doesn't
+  start (`--extension`), dsh's runner waits for a service the module gives
+  (`--patch`, `dshGuard`), and OpenCode, which goes on without a plugin it
+  can't load, is configured with a build agent that may do nothing, whose
+  rules the module replaces (`OPENCODE_CONFIG_CONTENT`, `opencodeHeld`).
+  A Pi or dsh whose help doesn't name its option isn't sent the comment.
+  Tried on macOS with OpenCode 1.14.20, 1.19.6, 2.0.0 and 2.7.0, Pi 0.74.0,
+  0.99.0 and 1.11.0, and dsh 0.3.0-rc.4; no older OpenCode was tried.
+- Of magpie's own MCP servers the run may call the artifact tools and web
+  search (`sentOpen`): memory, past sessions, settings, mail, the browser,
+  image generation and image recognition answer `SentClosed`, at their own
+  addresses (`closedToSent`), through the router (`hubMCPRun`, and the
+  Library's `openToSent` for a server run by a command) and where magpie
+  runs the server for Codex (`ServeRun`). There the server is magpie's own
+  process, so `ServeRun` asks whose call it is and names the run in
+  `_meta`, in place of any name the caller gave. An MCP server the user
+  added is the agent's own rules', but for OpenCode, Pi and dsh, whose
+  module refuses it.
 - The run signs in on its own. Claude Desktop marks the whole tree it
   starts as signed in by the host (`CLAUDE_CODE_HOST_AUTH_ENV_VAR`,
   `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST`) and hands the credential only
